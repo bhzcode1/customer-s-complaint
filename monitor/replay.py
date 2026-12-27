@@ -58,6 +58,7 @@ def main():
                 return json.load(r)
     else:
         from fastapi.testclient import TestClient
+
         from serve.app import app
         client = TestClient(app)
         post = lambda body: client.post("/extract", json=body).json()  # noqa: E731
