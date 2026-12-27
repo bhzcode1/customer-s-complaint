@@ -1,0 +1,58 @@
+{
+  "predictions": "/Users/bhaveshseervi/.gemini/antigravity/scratch/customer-s-complaint/data/predictions/student_qwen7b_05b_val_gold.jsonl",
+  "split": "val",
+  "valid_predictions": 199,
+  "total_split_rows": 5000,
+  "vs_cfpb_product": {
+    "product_group": {
+      "value": 0.4824,
+      "n": 199
+    },
+    "product_group macro-F1": {
+      "value": 0.4672,
+      "n": 199
+    }
+  },
+  "vs_gold": {
+    "valid_label": {
+      "value": 0.995,
+      "n": 200
+    },
+    "issue": {
+      "value": 0.3668,
+      "n": 199
+    },
+    "company": {
+      "value": 0.6884,
+      "n": 199
+    },
+    "amount_in_dispute (has amount)": {
+      "value": 0.7586,
+      "n": 58
+    },
+    "contacted_company_first": {
+      "value": 0.7437,
+      "n": 199
+    },
+    "requested_resolution": {
+      "value": 0.3719,
+      "n": 199
+    },
+    "amount_in_dispute (no amount)": {
+      "value": 0.922,
+      "n": 141
+    },
+    "issue macro-F1": {
+      "value": 0.237,
+      "n": 199
+    },
+    "requested_resolution macro-F1": {
+      "value": 0.323,
+      "n": 199
+    },
+    "contacted_company_first macro-F1": {
+      "value": 0.3843,
+      "n": 199
+    }
+  }
+}
