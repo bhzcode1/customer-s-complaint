@@ -97,6 +97,7 @@ def monthly(records, truth):
             "true_mix": shares(Counter(truth[r["complaint_id"]] for r in rs if r.get("complaint_id") in truth)),
             "words_median": pct([r["input_words"] for r in rs], 0.5),
             "latency_ms_median": pct([r["latency_ms"] for r in rs], 0.5),
+            "latency_ms_p95": pct([r["latency_ms"] for r in rs], 0.95),
             "null_rate": {f: sum(r["label"][f] is None for r in valid) / max(1, len(valid))
                           for f in ("company", "amount_in_dispute", "contacted_company_first", "requested_resolution")},
             "product_accuracy": (sum(r["label"]["product_group"] == truth[r["complaint_id"]] for r in labelled)
@@ -121,9 +122,10 @@ def alerts(month_stats, ref, ref_accuracy=None):
             out.append((m, "watch", f"product mix PSI {p:.2f}"))
         if s["valid_rate"] < RULES["valid_rate_min"]:
             out.append((m, "INVESTIGATE", f"valid output {s['valid_rate']:.1%} < {RULES['valid_rate_min']:.0%}"))
-        change = s["words_median"] / ref["words_median"] - 1
-        if abs(change) > RULES["length_median_change"]:
-            out.append((m, "watch", f"median length {s['words_median']} words ({change:+.0%} vs reference)"))
+        if ref.get("words_median"):
+            change = s["words_median"] / ref["words_median"] - 1
+            if abs(change) > RULES["length_median_change"]:
+                out.append((m, "watch", f"median length {s['words_median']} words ({change:+.0%} vs reference)"))
         if ref_accuracy is not None and s["product_accuracy"] is not None \
                 and s["product_accuracy"] < ref_accuracy - RULES["accuracy_drop"]:
             out.append((m, "RETRAIN", f"product accuracy {s['product_accuracy']:.1%} vs {ref_accuracy:.1%} on val"))
@@ -143,14 +145,18 @@ def report(stats, ref, found, ref_accuracy, out_dir=REPORTS):
         line, = axes[0].plot(months, [stats[m]["product_mix"].get(g, 0) for m in months], marker="o", label=g)
         axes[0].axhline(ref["product_mix"].get(g, 0), color=line.get_color(), ls=":", lw=1)
     axes[0].set_title("Product mix per month (model output); dotted = reference 2023-mid 2025")
-    axes[0].set_ylabel("share of requests"); axes[0].legend(fontsize=8)
+    axes[0].set_ylabel("share of requests")
+    axes[0].legend(fontsize=8)
     axes[1].plot(months, [stats[m].get("psi_product", float("nan")) for m in months], marker="o", color="black")
     axes[1].axhline(RULES["psi_product_major"], color="red", ls="--", label="retrain threshold")
     axes[1].axhline(RULES["psi_product_moderate"], color="orange", ls="--", label="watch threshold")
-    axes[1].set_title("Product-mix PSI vs reference"); axes[1].legend(fontsize=8)
+    axes[1].set_title("Product-mix PSI vs reference")
+    axes[1].legend(fontsize=8)
     for ax in axes:
         ax.tick_params(axis="x", rotation=45)
-    fig.tight_layout(); fig.savefig(out_dir / "drift.png", dpi=120); plt.close(fig)
+    fig.tight_layout()
+    fig.savefig(out_dir / "drift.png", dpi=120)
+    plt.close(fig)
 
     lines = ["# Replay drift report", "",
              f"Reference: natural traffic {ref['period'][0]} to {ref['period'][1]} ({ref['rows']:,} complaints), "
@@ -176,6 +182,7 @@ def main():
     p.add_argument("--reference", action="store_true", help="(re)build reference.json from raw data")
     p.add_argument("--log", type=Path, default=LOG)
     p.add_argument("--ref-accuracy", type=float, help="product accuracy on val, for the accuracy rule")
+    p.add_argument("--json-out", type=Path, help="optional path to write machine-readable drift summary JSON")
     a = p.parse_args()
     if a.reference:
         print(json.dumps(build_reference(), indent=2))
@@ -187,6 +194,15 @@ def main():
     stats = monthly(records, truth)
     found = alerts(stats, ref, a.ref_accuracy)
     print(report(stats, ref, found, a.ref_accuracy))
+    if a.json_out:
+        a.json_out.parent.mkdir(parents=True, exist_ok=True)
+        summary = {
+            "rules": RULES,
+            "ref_accuracy": a.ref_accuracy,
+            "months": stats,
+            "alerts": [{"month": m, "level": lvl, "message": msg} for m, lvl, msg in found],
+        }
+        a.json_out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     for m, lvl, msg in found:
         print(f"  {lvl:<12} {m}  {msg}")
 
