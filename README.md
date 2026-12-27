@@ -70,8 +70,11 @@ product). Full tables, decisions and caveats: [NOTES.md](NOTES.md), [MODEL_CARD.
 | keyword rules | 100% | 52.0% | 34.0% | 53.0% | 77.6% / 88.7% | 58.0% | **61.5%** |
 | Qwen2.5-0.5B, prompted, no tuning | 100% | 19.4%* | 23.0% | 71.5% | 72.4% / 42.3% | 64.0% | 12.5% |
 | Qwen2.5-1.5B, prompted, no tuning | 83.5% | 40.7% | 26.9% | 79.0% | 77.6% / 86.4% | 73.7% | 38.9% |
-| **student: SmolLM2-135M + LoRA (CPU pilot)** | **99.0%** | 51.5% | 27.3% | 79.3% | 81.0% / 90.7% | 75.3% | 26.3% |
-| teacher: Qwen2.5-14B-AWQ | 100% | **60.0%** | **50.5%** | **88.5%** | **84.5% / 94.4%** | **86.5%** | 46.5% |
+| **student: SmolLM2-135M + LoRA (CPU pilot, 1,600 v1 ex.)** | 99.0% | 51.5% | 27.3% | 79.3% | 81.0% / 90.7% | 75.3% | 26.3% |
+| **student: Qwen2.5-0.5B + LoRA (MPS, 500 7B v2 ex.)** | **99.5%** | 48.2% | 36.7% | 68.8% | 75.9% / 92.2% | 74.4% | 37.2% |
+| teacher: Qwen2.5-3B-Instruct (prompt v2, MPS) | 78.0% | — | 41.0% | 79.5% | 75.6% / **97.3%** | 59.0% | 36.5% |
+| teacher: qwen2.5-coder:7b (prompt v2, Ollama) | **100%** | — | **61.0%** | 85.5% | 81.0% / 93.7% | **88.0%** | 44.5% |
+| teacher: Qwen2.5-14B-AWQ (prompt v1, Kaggle) | 100% | **60.0%** | 50.5% | **88.5%** | **84.5%** / 94.4% | 86.5% | 46.5% |
 
 \* on all 5,000 val rows.
 
@@ -86,9 +89,33 @@ product). Full tables, decisions and caveats: [NOTES.md](NOTES.md), [MODEL_CARD.
 - The gold set itself shows the teacher's ceiling on these fields is set by definition clarity:
   52% on issue and resolution under the first definitions.
 
-**Serving and cost** (2-core 2017 laptop CPU, batch size 1): 513 MB fp32 model, ~6 s per
-complaint, 1.8 CPU-hours per 1,000 complaints, no GPU. PyTorch int8 quantisation broke the model
-(0/30 valid), so it serves fp32.
+**Serving and cost**
+- 2-core 2017 laptop CPU (135M fp32 pilot, batch size 1): 513 MB model, ~6 s per complaint, 1.8 CPU-hours per 1,000 complaints. PyTorch dynamic int8 broke the model (0/30 valid), so it serves fp32.
+- Apple Silicon arm64 MPS (`Qwen2.5-0.5B-Instruct` merged, `eval/benchmark.py --rows 20`): **cold load `3.01 s`**, **p50 `912.2 ms`**, **p95 `1,190.9 ms`**, **mean `925.1 ms`**, **throughput `1.081 req/s`**, **peak RSS `624.5 MB`**.
+- FastAPI hardening (`serve/app.py`): non-blank + max-length input validation (`422`/`413`), optional constant-time `X-API-Key` auth (`API_KEY`), per-client sliding-window rate limiting (`RATE_LIMIT_PER_MIN=60`, `429`), schema re-validation guard (never returns partial JSON), thread-safe JSONL logging, `/health` & `/ready` endpoints, and safe error responses with `X-Request-ID`.
+
+## Production Deployment (Docker)
+
+```bash
+docker build -t complaint-extraction .
+docker run -p 8000:8000 \
+  -e MODEL_DIR=/models/merged \
+  -e API_KEY="change-me" \
+  -e RATE_LIMIT_PER_MIN=60 \
+  -v "$(pwd)/models/qwen7b_student_05b/merged:/models/merged:ro" \
+  -v "$(pwd)/data/logs:/data/logs" \
+  complaint-extraction
+```
+
+CI/CD (`.github/workflows/ci.yml`) runs `ruff check` and `pytest -v` on every push and pull request to `main`.
+
+## Benchmarking & Reproducible Metrics
+
+```bash
+uv run --group ml python eval/benchmark.py --model models/qwen7b_student_05b/merged --rows 20 --out reports/benchmark.json
+uv run python eval/evaluate.py data/predictions/student_qwen7b_05b_val_gold.jsonl --json-out reports/eval.json
+uv run --group ml python monitor/drift.py --log data/logs/requests_qwen7b_05b.jsonl --ref-accuracy 0.482 --json-out reports/drift_summary.json
+```
 
 **Drift** (600 complaints from Jan-Jun 2026 replayed through the service): the monitor raises a
 retrain alert every month. Credit reporting falls from 75% of complaints to 0-2% (product-mix PSI
@@ -139,4 +166,5 @@ uv run --group ml python monitor/drift.py --ref-accuracy 0.515
 - **Label definitions.** The teacher labels for val use prompt v1; the gold set uses v2.
 - **Redacted data.** Names, dates and, since 2024, years are removed by the CFPB, which caps what
   any model can extract.
-- **Sampling.** The replay uses 100 complaints per month (600 of 10,000) to fit CPU time.
+- **Sampling.** The replay uses 100 complaints per month (600 of 10,000) to fit CPU time (40/month, 240 total, on the local MPS replay).
+- **Docker runtime check.** `Dockerfile` and `.dockerignore` are included and configured, but Docker is not installed on this Mac so container build/run has not been executed locally yet.
