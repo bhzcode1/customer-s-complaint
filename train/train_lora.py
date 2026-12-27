@@ -68,11 +68,17 @@ def main():
         data = data[:a.n_train]
     print(f"{len(data):,} training examples from {a.labels}", flush=True)
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if torch.cuda.is_available():
+        device = "cuda"
+    elif torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cpu"
+    print(f"using device: {device}", flush=True)
     tok = AutoTokenizer.from_pretrained(a.model)
     model = AutoModelForCausalLM.from_pretrained(a.model, dtype=torch.float32).to(device)
-    if device == "cuda":
-        model.gradient_checkpointing_enable()  # fits 1.5B in fp32 on a 16 GB T4
+    if device in ("cuda", "mps"):
+        model.gradient_checkpointing_enable()  # keeps 0.5B-1.5B fp32 from exhausting 16 GB VRAM/unified memory
         model.enable_input_require_grads()
     model = get_peft_model(model, LoraConfig(
         r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05, task_type="CAUSAL_LM",
@@ -103,7 +109,9 @@ def main():
         running.append(loss.item())
         if (i + 1) % a.grad_accum == 0 or i + 1 == total_steps:
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step(); sched.step(); opt.zero_grad()
+            opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
+            if device == "mps":
+                torch.mps.empty_cache()
             step += 1
             mins = (time.time() - start) / 60
             rec = {"step": step, "examples": i + 1, "loss": sum(running) / max(1, len(running)),
