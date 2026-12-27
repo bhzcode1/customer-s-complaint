@@ -12,9 +12,55 @@ close enough at a fraction of the cost, run on an ordinary laptop, and be monito
 complaints it sees start to look different?
 
 **Status:** the full pipeline runs end to end, from raw data to a served model with drift
-monitoring. The model results below are a **CPU pilot** (135M-parameter student, 1,600 training
-examples) because the full-scale steps need a GPU; the code and the Kaggle notebook for the
-full run are in place. See [Results](#results) and [Limits](#limits).
+monitoring. The repository contains multiple model experiments; see [Results](#results) and [Limits](#limits) for the exact model, dataset and evaluation caveats.
+
+## Architecture
+
+The diagram separates the **offline training pipeline** from the **online inference service** and its monitoring loop.
+
+![Customer Complaint Extraction architecture](docs/architecture.svg)
+
+### How an extraction request works
+
+1. A client submits a complaint narrative to `POST /extract`.
+2. FastAPI validates the input and applies the configured API-key and rate-limit controls.
+3. The configured merged student model generates the six complaint fields.
+4. The output is checked against the shared label schema. If generation fails or validation fails, the API returns a safe null result rather than a partial label.
+5. The service returns structured JSON and appends request metadata to a JSONL log for later monitoring.
+
+### Example API request
+
+```bash
+curl -X POST http://localhost:8000/extract \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: your-secret-key" \\
+  -d '{
+    "narrative": "I was charged an unexpected $350 interest fee by Citi. I contacted the bank and want a refund."
+  }'
+```
+
+### Example response
+
+The following is an **illustrative example**, not a live model prediction. Actual extraction quality depends on the selected model and input.
+
+```json
+{
+  "label": {
+    "product_group": "credit_card",
+    "issue": "fees_interest",
+    "company": "Citi",
+    "amount_in_dispute": 350.0,
+    "contacted_company_first": true,
+    "requested_resolution": "refund"
+  },
+  "valid": true,
+  "notes": [],
+  "latency_ms": 925,
+  "request_id": "example-request-id"
+}
+```
+
+The response envelope includes schema validity, validation notes, measured request latency and a request ID for tracing. The latency above is only an example; use the benchmark commands below for measurements on your hardware.
 
 ## Data
 
