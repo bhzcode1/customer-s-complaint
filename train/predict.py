@@ -20,8 +20,8 @@ import torch
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(ROOT / "label"))
-from sft_data import messages  # noqa: E402
 from gold import GOLD, read_jsonl  # noqa: E402
+from sft_data import messages  # noqa: E402
 from teacher import parse  # noqa: E402
 
 PREDICTIONS = ROOT / "data" / "predictions"
