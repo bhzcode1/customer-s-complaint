@@ -120,6 +120,14 @@ def test_latest_labels_keeps_newest_valid(tmp_path):
     assert gold.latest_labels(path, "m") == {"1": {**GOOD, "issue": "other"}}
 
 
+def test_validate_rejects_unhashable_list_values():
+    bad = {**GOOD, "requested_resolution": ["refund", "deletion"], "issue": ["fees_interest"], "product_group": {}}
+    errs = schema.validate(bad)
+    assert any("requested_resolution" in e for e in errs)
+    assert any("issue" in e for e in errs)
+    assert any("product_group" in e for e in errs)
+
+
 def test_parse_repairs_redacted_company():
     for company in ["XXXX", "XXXX XXXX", "CFPB"]:
         label, notes = teacher.parse(json.dumps({**GOOD, "company": company}))
