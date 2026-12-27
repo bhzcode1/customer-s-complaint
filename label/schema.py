@@ -84,15 +84,15 @@ def validate(label):
             errors.append(f"bad {field}: {label[field]!r}")
 
     is_num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
-    bad("product_group", lambda v: v in PRODUCT_GROUPS)
-    bad("issue", lambda v: v in ISSUES)
+    bad("product_group", lambda v: isinstance(v, str) and v in PRODUCT_GROUPS)
+    bad("issue", lambda v: isinstance(v, str) and v in ISSUES)
     bad("amount_in_dispute", lambda v: v is None or (is_num(v) and v >= 0))
     bad("company", lambda v: v is None or (
         isinstance(v, str) and 0 < len(v.strip()) <= COMPANY_MAX
         and v.replace("X", "").strip() != ""            # a redaction is not a name: use null
         and v.strip().lower() not in NOT_COMPANIES))
     bad("contacted_company_first", lambda v: v is None or isinstance(v, bool))
-    bad("requested_resolution", lambda v: v is None or v in RESOLUTIONS)
+    bad("requested_resolution", lambda v: v is None or (isinstance(v, str) and v in RESOLUTIONS))
     return errors
 
 
