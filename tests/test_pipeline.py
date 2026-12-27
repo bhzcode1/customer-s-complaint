@@ -50,7 +50,15 @@ def test_monthly_and_alerts():
     truth = {r["complaint_id"]: r["label"]["product_group"] for r in stable + shifted if r["valid"]}
     stats = drift.monthly(stable + shifted, truth)
     assert stats["2026-01"]["product_accuracy"] == 1.0 and stats["2026-02"]["valid_rate"] == 0.95
+    assert stats["2026-01"]["latency_ms_p95"] == 1000
     found = drift.alerts(stats, ref, ref_accuracy=0.8)
     levels = {(m, lvl) for m, lvl, _ in found}
     assert ("2026-02", "RETRAIN") in levels and not any(m == "2026-01" for m, _, _ in found)
     assert any("median length" in msg for m, _, msg in found if m == "2026-02")
+
+
+def test_drift_zero_reference_words_does_not_crash():
+    ref = {"product_mix": {"credit_reporting": 1.0}, "words_median": 0}
+    rows = [rec("2026-01", "credit_reporting", cid=f"x{i}") for i in range(35)]
+    stats = drift.monthly(rows, {})
+    drift.alerts(stats, ref)
