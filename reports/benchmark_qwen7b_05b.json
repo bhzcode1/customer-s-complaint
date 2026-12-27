@@ -1,0 +1,15 @@
+{
+  "model": "/Users/bhaveshseervi/.gemini/antigravity/scratch/customer-s-complaint/models/qwen7b_student_05b/merged",
+  "device": "mps",
+  "platform": "Darwin arm64",
+  "python": "3.11.18",
+  "pid": 2844,
+  "rows": 20,
+  "valid_rate": 0.95,
+  "cold_load_s": 3.01,
+  "latency_ms_mean": 925.1,
+  "latency_ms_p50": 912.2,
+  "latency_ms_p95": 1190.9,
+  "throughput_req_per_s": 1.081,
+  "peak_rss_mb": 624.5
+}
