@@ -175,6 +175,7 @@ def main():
     p.add_argument("--base-url", default="http://localhost:8000/v1")
     p.add_argument("--model")
     p.add_argument("--limit", type=int, help="label only the first N rows (smoke test)")
+    p.add_argument("--gold-only", action="store_true", help="only the 200 gold rows")
     p.add_argument("--workers", type=int, default=8, help="parallel requests; vLLM batches them")
     p.add_argument("--out", type=Path, help="output file (default data/labels/<split>.jsonl); "
                    "use a separate file for smoke tests")
@@ -186,7 +187,13 @@ def main():
         p.error("--split and --model are required unless --reparse is given")
 
     sql = f"SELECT complaint_id, narrative FROM '{(PROCESSED / f'{a.split}.parquet').as_posix()}' ORDER BY complaint_id"
-    rows = duckdb.sql(sql + (f" LIMIT {a.limit}" if a.limit else "")).fetchall()
+    rows = duckdb.sql(sql).fetchall()
+    if a.gold_only:
+        from gold import GOLD, read_jsonl
+        ids = {r["complaint_id"] for r in read_jsonl(GOLD)}
+        rows = [r for r in rows if r[0] in ids]
+    if a.limit:
+        rows = rows[:a.limit]
     out = a.out or LABELS / f"{a.split}.jsonl"
     print(f"{len(rows):,} rows, {len(done_ids(out, a.model)):,} already labelled -> {out}")
     valid, failed = run(rows, out, lambda text: chat(a.base_url, a.model, text), a.model, a.workers)
