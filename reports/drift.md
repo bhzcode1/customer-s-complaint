@@ -1,32 +1,35 @@
 # Replay drift report
 
-Reference: natural traffic 2023-01-01 to 2025-07-01 (1,951,949 complaints), median 108 words, credit_reporting 75% of complaints. Product accuracy on val: 51.5%.
+Reference: natural traffic 2023-01-01 to 2025-07-01 (1,951,949 complaints), median 108 words, credit_reporting 75% of complaints. Product accuracy on val: 48.2%.
 
 ![drift](drift.png)
 
 | Month | Rows | Valid | PSI product (model) | PSI product (CFPB truth) | credit_reporting share (truth) | Product acc. | Median words | Latency p50 (ms) | Null: company / amount / contacted / resolution |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-01 | 100 | 99.0% | 2.27 | 3.74 | 2% | 67.7% | 164 | 5434 | 34% / 68% / 20% / 0% |
-| 2026-02 | 100 | 99.0% | 1.72 | 3.71 | 2% | 58.6% | 183 | 5338 | 25% / 51% / 13% / 0% |
-| 2026-03 | 100 | 100.0% | 2.09 | 4.30 | 1% | 67.0% | 176 | 5387 | 31% / 58% / 17% / 0% |
-| 2026-04 | 100 | 98.0% | 2.29 | 4.31 | 1% | 57.1% | 179 | 5325 | 38% / 56% / 18% / 0% |
-| 2026-05 | 100 | 100.0% | 2.41 | 7.81 | 0% | 62.0% | 223 | 6026 | 27% / 55% / 14% / 0% |
-| 2026-06 | 100 | 99.0% | 2.05 | 7.93 | 0% | 64.6% | 202 | 5826 | 20% / 54% / 16% / 0% |
+| 2026-01 | 40 | 100.0% | 4.72 | 7.89 | 0% | 35.0% | 155 | 925 | 65% / 65% / 0% / 2% |
+| 2026-02 | 40 | 100.0% | 4.11 | 3.61 | 2% | 35.0% | 219 | 957 | 50% / 62% / 0% / 5% |
+| 2026-03 | 40 | 100.0% | 5.38 | 3.67 | 2% | 40.0% | 176 | 963 | 52% / 65% / 2% / 2% |
+| 2026-04 | 40 | 100.0% | 5.80 | 8.04 | 0% | 35.0% | 163 | 967 | 62% / 57% / 5% / 5% |
+| 2026-05 | 40 | 100.0% | 4.54 | 7.99 | 0% | 45.0% | 211 | 1077 | 50% / 52% / 2% / 0% |
+| 2026-06 | 40 | 100.0% | 5.34 | 8.00 | 0% | 65.0% | 230 | 1093 | 50% / 52% / 2% / 2% |
 
 ## Alerts
 
-- **RETRAIN** 2026-01: product mix PSI 2.27 > 0.25
-- **watch** 2026-01: median length 164 words (+52% vs reference)
-- **RETRAIN** 2026-02: product mix PSI 1.72 > 0.25
-- **watch** 2026-02: median length 183 words (+69% vs reference)
-- **RETRAIN** 2026-03: product mix PSI 2.09 > 0.25
+- **RETRAIN** 2026-01: product mix PSI 4.72 > 0.25
+- **watch** 2026-01: median length 155 words (+44% vs reference)
+- **RETRAIN** 2026-01: product accuracy 35.0% vs 48.2% on val
+- **RETRAIN** 2026-02: product mix PSI 4.11 > 0.25
+- **watch** 2026-02: median length 219 words (+103% vs reference)
+- **RETRAIN** 2026-02: product accuracy 35.0% vs 48.2% on val
+- **RETRAIN** 2026-03: product mix PSI 5.38 > 0.25
 - **watch** 2026-03: median length 176 words (+63% vs reference)
-- **RETRAIN** 2026-04: product mix PSI 2.29 > 0.25
-- **watch** 2026-04: median length 179 words (+66% vs reference)
-- **RETRAIN** 2026-05: product mix PSI 2.41 > 0.25
-- **watch** 2026-05: median length 223 words (+106% vs reference)
-- **RETRAIN** 2026-06: product mix PSI 2.05 > 0.25
-- **watch** 2026-06: median length 202 words (+87% vs reference)
+- **RETRAIN** 2026-04: product mix PSI 5.80 > 0.25
+- **watch** 2026-04: median length 163 words (+51% vs reference)
+- **RETRAIN** 2026-04: product accuracy 35.0% vs 48.2% on val
+- **RETRAIN** 2026-05: product mix PSI 4.54 > 0.25
+- **watch** 2026-05: median length 211 words (+95% vs reference)
+- **RETRAIN** 2026-06: product mix PSI 5.34 > 0.25
+- **watch** 2026-06: median length 230 words (+113% vs reference)
 
 ## Rules
 
