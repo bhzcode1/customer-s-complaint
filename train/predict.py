@@ -42,7 +42,14 @@ class Student:
             self.model = AutoPeftModelForCausalLM.from_pretrained(path, dtype=torch.float32).merge_and_unload()
         else:
             self.model = AutoModelForCausalLM.from_pretrained(path, dtype=torch.float32)
-        self.device = "cuda" if torch.cuda.is_available() and not int8 else "cpu"
+        if int8:
+            self.device = "cpu"
+        elif torch.cuda.is_available():
+            self.device = "cuda"
+        elif torch.backends.mps.is_available():
+            self.device = "mps"
+        else:
+            self.device = "cpu"
         self.model.to(self.device)
         if int8:  # phase 7: dynamic int8 quantisation of the linear layers, CPU only
             self.model = torch.ao.quantization.quantize_dynamic(self.model, {torch.nn.Linear}, dtype=torch.qint8)
