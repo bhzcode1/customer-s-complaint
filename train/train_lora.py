@@ -63,9 +63,13 @@ def main():
 
     random.seed(a.seed)
     torch.manual_seed(a.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(a.seed)
     data = build(a.labels, a.split, exclude=gold_ids())  # gold rows never trained on
     if a.n_train:
         data = data[:a.n_train]
+    if not data:
+        raise SystemExit(f"No valid training examples found in {a.labels}")
     print(f"{len(data):,} training examples from {a.labels}", flush=True)
 
     if torch.cuda.is_available():
@@ -95,7 +99,7 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     log = open(a.out / "train_log.jsonl", "w", encoding="utf-8")
     model.train()
-    start, running, step = time.time(), [], 0
+    start, running, step, seen = time.time(), [], 0, 0
     order = list(range(len(encoded)))
     for i in range(total_steps):
         if i % len(order) == 0:
@@ -107,27 +111,32 @@ def main():
             continue
         (loss / a.grad_accum).backward()
         running.append(loss.item())
+        seen += 1
         if (i + 1) % a.grad_accum == 0 or i + 1 == total_steps:
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
+            opt.step()
+            sched.step()
+            opt.zero_grad(set_to_none=True)
             if device == "mps":
                 torch.mps.empty_cache()
             step += 1
             mins = (time.time() - start) / 60
-            rec = {"step": step, "examples": i + 1, "loss": sum(running) / max(1, len(running)),
+            rec = {"step": step, "examples": seen, "loss": sum(running) / max(1, len(running)),
                    "minutes": round(mins, 1)}
             running = []
-            log.write(json.dumps(rec) + "\n"); log.flush()
+            log.write(json.dumps(rec) + "\n")
+            log.flush()
             if step % 5 == 0:
                 print(rec, flush=True)
             if a.max_minutes and mins > a.max_minutes:
-                print(f"time budget reached after {i + 1} examples", flush=True)
+                print(f"time budget reached after {seen} examples", flush=True)
                 break
+    log.close()
 
     model.save_pretrained(a.out / "adapter")
     tok.save_pretrained(a.out / "adapter")
     cfg = {**{k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()},
-           "examples_seen": i + 1, "minutes": round((time.time() - start) / 60, 1),
+           "examples_seen": seen, "steps": step, "minutes": round((time.time() - start) / 60, 1),
            "torch": torch.__version__, "device": device}
     (a.out / "config.json").write_text(json.dumps(cfg, indent=2))
     print("saved", a.out, cfg, flush=True)
