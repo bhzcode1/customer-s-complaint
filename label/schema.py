@@ -83,7 +83,8 @@ def validate(label):
         if field in label and not ok(label[field]):
             errors.append(f"bad {field}: {label[field]!r}")
 
-    is_num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    def is_num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
     bad("product_group", lambda v: isinstance(v, str) and v in PRODUCT_GROUPS)
     bad("issue", lambda v: isinstance(v, str) and v in ISSUES)
     bad("amount_in_dispute", lambda v: v is None or (is_num(v) and v >= 0))
