@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "label"))
 from gold import GOLD, latest_labels, read_jsonl, score  # noqa: E402
 
 PROCESSED = ROOT / "data" / "processed"
-F1_FIELDS = ["issue", "requested_resolution"]
+F1_FIELDS = ["issue", "requested_resolution", "contacted_company_first"]
 
 
 def macro_f1(pairs):
@@ -66,6 +66,7 @@ def main():
     p.add_argument("pred", type=Path, help="predictions JSONL")
     p.add_argument("--split", default="val", choices=["val", "replay"])
     p.add_argument("--ref", type=Path, help="reference labels JSONL, e.g. the teacher's data/labels/val.jsonl")
+    p.add_argument("--json-out", type=Path, help="optional path to write metrics as JSON")
     a = p.parse_args()
 
     pred = latest_labels(a.pred)
@@ -73,14 +74,29 @@ def main():
     pairs = [(pred[c]["product_group"], g) for c, g in truth.items() if c in pred]
     acc = sum(p_ == g for p_, g in pairs) / len(pairs) if pairs else 0.0
     print(f"{a.pred}: {len(pred):,} valid predictions for {len(truth):,} {a.split} rows")
-    print_rows("vs CFPB product (all rows)", [("product_group", acc, len(pairs)),
-                                              ("product_group macro-F1", macro_f1(pairs), len(pairs))])
+    prod_rows = [("product_group", acc, len(pairs)), ("product_group macro-F1", macro_f1(pairs), len(pairs))]
+    print_rows("vs CFPB product (all rows)", prod_rows)
 
+    summary = {
+        "predictions": str(a.pred),
+        "split": a.split,
+        "valid_predictions": len(pred),
+        "total_split_rows": len(truth),
+        "vs_cfpb_product": {m: {"value": round(v, 4), "n": n} for m, v, n in prod_rows},
+    }
     gold = {r["complaint_id"]: r["label"] for r in read_jsonl(GOLD)}
     if gold and a.split == "val":
-        print_rows(f"vs gold set ({len(gold)} hand-labelled rows)", report(pred, gold))
+        gold_rows = report(pred, gold)
+        print_rows(f"vs gold set ({len(gold)} hand-labelled rows)", gold_rows)
+        summary["vs_gold"] = {m: {"value": round(v, 4), "n": n} for m, v, n in gold_rows}
     if a.ref:
-        print_rows(f"vs {a.ref}", report(pred, latest_labels(a.ref)))
+        ref_rows = report(pred, latest_labels(a.ref))
+        print_rows(f"vs {a.ref}", ref_rows)
+        summary["vs_ref"] = {m: {"value": round(v, 4), "n": n} for m, v, n in ref_rows}
+    if a.json_out:
+        import json
+        a.json_out.parent.mkdir(parents=True, exist_ok=True)
+        a.json_out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":
