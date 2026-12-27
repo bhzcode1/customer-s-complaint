@@ -1,0 +1,17 @@
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+data/raw
+data/tmp
+data/processed
+data/labels
+data/predictions
+data/logs
+models
+notebooks
+reports
+*.md
+!README.md
