@@ -22,8 +22,17 @@ from pathlib import Path
 import duckdb
 
 sys.path.insert(0, str(Path(__file__).parent))
-from schema import (ISSUE_RULES, ISSUES, JSON_SCHEMA, NOT_COMPANIES, PRODUCT_GROUPS, RESOLUTION_RULES,  # noqa: E402
-                    RESOLUTIONS, normalise, validate)  # noqa: E402
+from schema import (  # noqa: E402
+    ISSUE_RULES,
+    ISSUES,
+    JSON_SCHEMA,
+    NOT_COMPANIES,
+    PRODUCT_GROUPS,
+    RESOLUTION_RULES,
+    RESOLUTIONS,  # noqa: E402
+    normalise,
+    validate,
+)
 
 ROOT = Path(__file__).parent.parent
 PROCESSED = ROOT / "data" / "processed"
@@ -32,7 +41,8 @@ PROMPT_VERSION = "v2"   # bump when the prompt or schema changes; stored on ever
                         # v2 (2026-11-24): issue precedence rules, explicit-only resolution
 MAX_WORDS = 600         # ~5% of rows are longer (p99 ~1,500 tokens); teacher and student see the same cut
 
-bullets = lambda d: "\n".join(f"  - {k}: {v}" for k, v in d.items())
+def bullets(d):
+    return "\n".join(f"  - {k}: {v}" for k, v in d.items())
 SYSTEM = f"""You extract facts from US consumer financial complaints. Answer with one JSON object, no other text.
 
 The text is redacted: XXXX hides names and numbers, XX/XX/XXXX and XX/XX/year> hide dates.
