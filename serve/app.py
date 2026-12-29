@@ -143,7 +143,7 @@ def create_app(
     @app.get("/ready")
     def ready():
         ex = state["extractor"]
-        if ex is not None or os.environ.get("MODEL_DIR"):
+        if ex is not None:
             return {"status": "ready", "loaded": ex is not None}
         return JSONResponse(status_code=503, content={"status": "not_ready", "loaded": False})
 

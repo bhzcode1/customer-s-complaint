@@ -1,5 +1,6 @@
 import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,32 @@ def test_extract_logs_request(tmp_path):
     assert rec["input_words"] == 3 and rec["received"] == "2026-01-02" and rec["attempts"] == 1
     assert client.get("/health").json() == {"status": "ok", "model": "fake"}
     assert client.get("/ready").json() == {"status": "ready", "loaded": True}
+
+
+def test_ready_is_false_until_configured_model_is_loaded(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODEL_DIR", str(tmp_path / "model"))
+    client = TestClient(create_app(log_path=tmp_path / "req.jsonl"))
+
+    response = client.get("/ready")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready", "loaded": False}
+
+
+def test_failed_model_load_stays_not_ready(tmp_path, monkeypatch):
+    class FailingStudent:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("model could not be loaded")
+
+    monkeypatch.setitem(sys.modules, "predict", types.SimpleNamespace(Student=FailingStudent))
+    monkeypatch.setenv("MODEL_DIR", str(tmp_path / "model"))
+    client = TestClient(create_app(log_path=tmp_path / "req.jsonl"), raise_server_exceptions=False)
+
+    response = client.post("/extract", json={"narrative": "load failure"})
+
+    assert response.status_code == 500
+    assert client.get("/ready").status_code == 503
+    assert client.get("/ready").json() == {"status": "not_ready", "loaded": False}
 
 
 def test_invalid_output_retried_once_then_null(tmp_path):
