@@ -11,6 +11,8 @@ Examples:
       --api-key "$API_KEY" --expect-docs-disabled
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import sys

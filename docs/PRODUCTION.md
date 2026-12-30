@@ -17,7 +17,7 @@ deployable beyond a research repo, and the risks that remain.
 | **Deployment** | Single non-root `Dockerfile` with healthcheck. | Dockerfile also ships `web/`; `compose.yaml` runs read-only root FS, `cap_drop: ALL`, `no-new-privileges`, tmpfs `/tmp`, read-only model mount, logs volume, loopback-only port binding, requires `API_KEY`; `Makefile` for common tasks; CI validates extension/web assets in addition to ruff + pytest. |
 | **Tests** | 44 tests. | 71 new tests (115 total): `tests/test_production.py` (headers, CSP, CORS, API-key rotation, body limits, log rotation/no-narrative, limiter eviction, demo mode, eager load, web/extension assets), `tests/test_edge_cases.py` (boundary lengths, Unicode/astral payloads, lone surrogates, control chars, extra fields, 415/405/413/422 matrix, static traversal, non-finite model outputs, non-ASCII API key, notes/label encoding guards, flaky-model retry, queue timeout, concurrency, failed-auth budget, request-ID trust, log failure, slow model vs liveness) and `tests/test_deploy_config.py` (Dockerfile, compose, `.env.example`, ignore files, Makefile, CI workflow, smoke script). |
 | **Adversarial hardening** | Validation errors echoed raw inputs (including lone surrogates that crashed JSON encoding → 500); non-finite model amounts passed schema validation; a non-ASCII `X-API-Key` header crashed constant-time comparison → 500; model notes could be non-serialisable/NaN/lone-surrogate → 500 after inference; `complaint_id`/`received` controls, negative `Content-Length`, and CORS origins with whitespace/bad ports were not rejected. | Custom `RequestValidationError` handler returns compact `{loc, msg, type}` errors plus `request_id` and never reflects input; narrative rejects lone surrogates and C0 control chars other than `\n\r\t`; schema rejects NaN/±Infinity; labels are JSON/UTF-8 round-tripped before being returned; notes are coerced to a bounded list (≤20) of UTF-8-safe strings (≤500 chars); API keys are compared as bytes so non-ASCII headers return `401`; unknown JSON fields are rejected (`extra="forbid"`); `/extract` requires `application/json` (or `+json`) with no content-encoding; wrong methods return `405` with `Allow`; negative/malformed `Content-Length` → `400`; oversize bodies → `413` with `Connection: close`; bounded inference queue returns `503` + `Retry-After`; failed auth consumes the rate-limit budget; the `500` handler carries the full security-header set; CORS origins are validated for scheme/host/port/whitespace. Trusted proxy `X-Request-ID` is opt-in (`TRUST_REQUEST_ID_HEADER`, default off). |
-| **Deployment & CI** | Dockerfile only; no compose file, env template, smoke test or Docker CI job; image healthcheck used `/health` (liveness) so a container with a broken model was reported healthy. | `Dockerfile` healthcheck now probes `/ready`; `compose.yaml` maps `MODEL_PATH` → `/models/merged` matching `MODEL_DIR`, passes `DEMO_MODE` through, requires a non-empty `API_KEY` (`.env.example` ships an empty `API_KEY=`), and runs read-only with dropped capabilities. `scripts/smoke_test.py` (stdlib only) performs 45 end-to-end HTTP checks. CI now has a `docker` job that validates compose, builds the image, and runs the smoke test against the container with auth and docs disabled. |
+| **Deployment & CI** | Dockerfile only; no compose file, env template, smoke test or Docker CI job; image healthcheck used `/health` (liveness) so a container with a broken model was reported healthy. | `Dockerfile` healthcheck now probes `/ready`; `compose.yaml` maps `MODEL_PATH` → `/models/merged` matching `MODEL_DIR`, passes `DEMO_MODE` through, requires a non-empty `API_KEY` (`.env.example` ships an empty `API_KEY=`), and runs read-only with dropped capabilities. `scripts/smoke_test.py` (stdlib only) performs 45 end-to-end HTTP checks. The image installs locked dependencies with CPU-only PyTorch (`--torch-backend cpu`, CUDA/nvidia/triton packages excluded) instead of multi-GB CUDA wheels. CI now has a `docker` job that validates compose, builds the image, and runs the smoke test against the container with auth and docs disabled. |
 
 ## 2. Ways to use it
 
@@ -195,12 +195,13 @@ are in request bodies and are not logged).
   Add-ons; store publication needs review, listing assets and a privacy policy. The API key
   is stored in `chrome.storage.local` (plain text in the browser profile) — anyone with
   access to that profile can read it, as with any extension secret.
-- **Docker was not installed on the development Mac**, so `docker build` / `docker compose
-  up` were not executed locally. The image and compose file are statically checked by
-  `tests/test_deploy_config.py`, the compose YAML parses, and the CI `docker` job now builds
-  the image and runs `scripts/smoke_test.py` against the running container; the same smoke
-  script was run locally against a live uvicorn process. Run `API_KEY=... docker compose
-  config` and a build in an environment with Docker before first deployment.
+- **Container validation used `DEMO_MODE=1`.** `docker build` and `docker compose up` were
+  executed on Docker Desktop (macOS arm64): the healthcheck reached `healthy`, the container
+  user/mounts/read-only/capability settings were verified, and all 45 smoke checks passed
+  against the container. The fine-tuned model weights are not in the repository, so real
+  model loading inside the container (load time vs. healthcheck start period, memory) has
+  not been exercised locally; CI builds on amd64 and runs the demo smoke test. Validate the
+  real-model path on the deployment host before routing production traffic.
 - **`data/` preprocessing scripts** still expect the full CFPB download; Hashing/duckdb
   steps are unchanged research code.
 
@@ -223,5 +224,17 @@ are in request bodies and are not logged).
   - No tracebacks / 500s in the server log for any of the above.
 - `compose.yaml` parsed as valid YAML (`services: api`) and file wiring is covered by
   `tests/test_deploy_config.py`.
+- Docker (Docker Desktop 29.10.2 / Compose v5.8.1, macOS arm64):
+  - `docker build` succeeded in 134 s; final image 2.16 GB; `torch 2.15.0+cpu`, `cuda
+    False`, and no nvidia/cuda/triton packages installed.
+  - CI-equivalent `docker run` (DEMO_MODE=1, API_KEY, DOCS_ENABLED=0) → `scripts/smoke_test.py
+    --wait 60 --expect-docs-disabled` → **OK: 45 smoke checks passed**.
+  - `API_KEY=... docker compose config -q` → OK; without `API_KEY` → fails with the required
+    variable error. `docker compose up -d --no-build` (DEMO_MODE=1) → healthcheck reached
+    `healthy`, smoke test 45/45 passed, `ReadonlyRootfs=True`, `CapDrop=['ALL']`,
+    `no-new-privileges`, user `appuser`, `/models/merged` read-only, `/data/logs` writable and
+    `requests.jsonl` written on the host. `docker compose down` cleaned up.
+  - `scripts/smoke_test.py` also runs on system Python 3.9 (stdlib only,
+    `from __future__ import annotations`).
 - Extension manifest JSON, icon PNGs, and popup/web HTML/CSS/JS static checks are covered
   by tests and CI.

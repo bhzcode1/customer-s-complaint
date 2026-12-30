@@ -27,7 +27,11 @@ def _ignore_lines(text: str) -> set[str]:
 
 def test_dockerfile_is_production_hardened():
     assert DOCKERFILE.startswith("FROM python:3.11-slim")
-    assert "uv sync --frozen" in DOCKERFILE
+    assert "ghcr.io/astral-sh/uv:0.14.0" in DOCKERFILE
+    assert "uv export --frozen --no-dev --group ml" in DOCKERFILE
+    # CPU-only PyTorch: the lockfile's Linux torch wheel otherwise drags in multi-GB CUDA packages.
+    assert "--torch-backend cpu" in DOCKERFILE
+    assert "grep -vE '^(nvidia-|cuda-|triton)'" in DOCKERFILE
     users = re.findall(r"^USER\s+(\S+)", DOCKERFILE, re.M)
     assert users and users[-1] == "appuser" and "root" not in users
     assert "EXPOSE 8000" in DOCKERFILE
@@ -35,9 +39,15 @@ def test_dockerfile_is_production_hardened():
     for env in ("EAGER_LOAD=1", "DOCS_ENABLED=0", "MAX_BODY_BYTES=262144", "QUEUE_TIMEOUT_SECONDS=30"):
         assert env in DOCKERFILE, env
     assert "API_KEY=" not in DOCKERFILE  # secrets come from the runtime, never baked into the image
-    for source in ("COPY label ./label", "COPY train ./train", "COPY serve ./serve",
-                   "COPY monitor ./monitor", "COPY eval ./eval", "COPY web ./web",
-                   "COPY data/gold ./data/gold"):
+    # Chowning the installed venv would copy it into a second layer and double the image size.
+    assert "chown -R appuser:appuser /app" not in DOCKERFILE
+    for source in ("COPY --chown=appuser:appuser label ./label",
+                   "COPY --chown=appuser:appuser train ./train",
+                   "COPY --chown=appuser:appuser serve ./serve",
+                   "COPY --chown=appuser:appuser monitor ./monitor",
+                   "COPY --chown=appuser:appuser eval ./eval",
+                   "COPY --chown=appuser:appuser web ./web",
+                   "COPY --chown=appuser:appuser data/gold ./data/gold"):
         assert source in DOCKERFILE, source
 
 
@@ -98,7 +108,7 @@ def test_ignore_files_protect_secrets_and_keep_runtime_files_in_build_context():
 
     copy_sources = []
     for line in DOCKERFILE.splitlines():
-        match = re.match(r"^COPY\s+(?!\-\-from)(\S+)\s+(\S+)$", line.strip())
+        match = re.match(r"^COPY\s+(?:--chown=appuser:appuser\s+)?(?!\-\-from)(\S+)\s+(\S+)$", line.strip())
         if match:
             copy_sources.append(match.group(1))
     assert copy_sources
@@ -128,7 +138,7 @@ def test_smoke_script_is_stdlib_only_and_exposes_cli():
             imported.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
-    assert imported <= {"argparse", "json", "sys", "time", "urllib"}, imported
+    assert imported <= {"__future__", "argparse", "json", "sys", "time", "urllib"}, imported
     functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
     assert "main" in functions
     methods = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}

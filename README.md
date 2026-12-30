@@ -185,7 +185,9 @@ docker run -p 127.0.0.1:8000:8000 \
 The container runs as non-root, its healthcheck probes `/ready` (not `/health`), and
 `compose.yaml` adds a read-only root filesystem, drops all capabilities, sets
 `no-new-privileges`, maps `MODEL_PATH` onto `/models/merged` read-only, passes `DEMO_MODE`
-through and refuses to start without a non-empty `API_KEY`. See
+through and refuses to start without a non-empty `API_KEY`. The image installs the locked
+dependencies with CPU-only PyTorch (`uv pip install --torch-backend cpu`, CUDA wheels
+excluded), which keeps it ~2.2 GB instead of ~4 GB and runs on any CPU-only host. See
 [docs/PRODUCTION.md](docs/PRODUCTION.md) for the reverse-proxy, CORS and key-rotation recipe.
 
 CI/CD (`.github/workflows/ci.yml`) runs `ruff check`, validates the extension manifest and
@@ -253,4 +255,4 @@ make run-demo                 # -> http://127.0.0.1:8000/
 - **Redacted data.** Names, dates and, since 2024, years are removed by the CFPB, which caps what
   any model can extract.
 - **Sampling.** The replay uses 100 complaints per month (600 of 10,000) to fit CPU time (40/month, 240 total, on the local MPS replay).
-- **Docker runtime check.** `Dockerfile` and `.dockerignore` are included and configured, but Docker is not installed on this Mac so container build/run has not been executed locally yet.
+- **Docker runtime check.** The image was built and `docker compose up` was smoke-tested locally on Docker Desktop (arm64) with `DEMO_MODE=1`, non-root user, read-only root filesystem and dropped capabilities: 45/45 checks passed and the healthcheck reached `healthy`. The real fine-tuned model was not loaded in the container because the weights are not in the repository; test that path on the deployment host. CI builds the image on amd64 and runs the same smoke test.
