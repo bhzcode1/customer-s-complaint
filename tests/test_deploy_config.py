@@ -130,7 +130,9 @@ def test_smoke_script_is_stdlib_only_and_exposes_cli():
             imported.add(node.module.split(".")[0])
     assert imported <= {"argparse", "json", "sys", "time", "urllib"}, imported
     functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
-    assert {"main", "run", "wait_ready", "post_extract"} <= functions or "main" in functions
+    assert "main" in functions
+    methods = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    assert {"run", "wait_ready", "post_extract", "check", "check_security_headers"} <= methods
     assert "--api-key" in SMOKE and "--base-url" in SMOKE and "--expect-docs-disabled" in SMOKE
 
 

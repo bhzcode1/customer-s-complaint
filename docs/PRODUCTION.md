@@ -198,9 +198,9 @@ are in request bodies and are not logged).
 - **Docker was not installed on the development Mac**, so `docker build` / `docker compose
   up` were not executed locally. The image and compose file are statically checked by
   `tests/test_deploy_config.py`, the compose YAML parses, and the CI `docker` job now builds
-  the image and runs `scripts/smoke_test.py` inside the container; the same smoke script was
-  run locally against a live uvicorn process. Run `API_KEY=... docker compose config` and a
-  build in an environment with Docker before first deployment.
+  the image and runs `scripts/smoke_test.py` against the running container; the same smoke
+  script was run locally against a live uvicorn process. Run `API_KEY=... docker compose
+  config` and a build in an environment with Docker before first deployment.
 - **`data/` preprocessing scripts** still expect the full CFPB download; Hashing/duckdb
   steps are unchanged research code.
 
