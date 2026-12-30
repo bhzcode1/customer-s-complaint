@@ -257,7 +257,7 @@ python3 scripts/smoke_test.py --base-url http://127.0.0.1:8000 \
 
 What Compose gives you:
 
-- Port published on **`127.0.0.1:8000` only** — put a TLS-terminating reverse proxy in front for remote access.
+- Port published on **`127.0.0.1:8000` only** — put a TLS-terminating reverse proxy in front for remote access, or use Tailscale Funnel (below).
 - Container runs as non-root `appuser`.
 - `read_only: true` root filesystem, `cap_drop: ALL`, `no-new-privileges`, tmpfs `/tmp`.
 - Model directory mounted read-only at `/models/merged`; `data/logs` is the only writable bind mount.
@@ -291,6 +291,53 @@ The image installs locked dependencies with **CPU-only PyTorch** (`uv pip instal
 - **CORS:** same-origin UI needs nothing; add explicit origins only for trusted frontends/extensions.
 
 Full deployment, reverse-proxy, key-rotation and security notes: **[docs/PRODUCTION.md](docs/PRODUCTION.md)**.
+
+### Public HTTPS with Tailscale Funnel
+
+A public HTTPS URL without owning a domain or opening router ports. Run this on the
+host that runs Docker (a Linux PC or a server is recommended; the container stays
+bound to `127.0.0.1:8000` and Tailscale terminates TLS and proxies to it):
+
+```bash
+# 1. Install Tailscale and log in (first run prints a browser login link)
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up --hostname=complaint-extraction
+
+# 2. Publish 127.0.0.1:8000 on HTTPS port 443 (first run prints a link to
+#    enable Funnel for the tailnet in the Tailscale admin console)
+sudo tailscale funnel --bg 8000
+
+# 3. Verify
+sudo tailscale funnel status
+curl -fsS https://complaint-extraction.<your-tailnet>.ts.net/health
+```
+
+- **URL:** `https://<hostname>.<tailnet>.ts.net/` serves the web UI at `/`; API clients
+  still send `X-API-Key`. The TLS certificate is issued automatically a few seconds
+  after Funnel is enabled, and the hostname appears in public DNS only after that.
+  Local resolvers that cached the earlier NXDOMAIN may need a few minutes or a DNS
+  cache flush (`sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder` on macOS).
+- **Persistence:** on Linux, tailscaled is a system service and the `--bg` Funnel
+  config persists across reboots; Compose's `restart: unless-stopped` brings the
+  container back once Docker starts. On a laptop (e.g. macOS) the URL is reachable
+  only while the machine is awake, logged in and Docker is running — use an
+  always-on Linux host for 24/7 public access.
+- **macOS rootless note:** the Homebrew `tailscale` formula normally needs root
+  (`sudo brew services start tailscale`). Without sudo, run
+  `tailscaled --tun=userspace-networking --statedir=~/.tailscale-funnel/state --socket=~/.tailscale-funnel/tailscaled.sock`,
+  then pass the same `--socket` to `tailscale up --hostname=complaint-extraction --accept-dns=false`
+  and `tailscale funnel --bg 8000`.
+- **Rate limiting:** all Funnel traffic reaches uvicorn from the local Funnel proxy,
+  so the default per-IP limiter (`RATE_LIMIT_PER_MIN=60`) is effectively one shared
+  bucket. Raise it or front the service with a proxy that forwards client IPs if
+  multiple clients will use it heavily. Leave `TRUST_REQUEST_ID_HEADER=0`.
+- **Smoke test:** `scripts/smoke_test.py --base-url https://<hostname>.<tailnet>.ts.net --api-key ...`
+  passes health, readiness, auth, UI and schema checks. The oversized-body check can
+  raise `BrokenPipeError` because the Funnel edge closes an upload over
+  `MAX_BODY_BYTES` before the app's 413 is delivered; the localhost smoke test covers
+  that path.
+- **Disable:** `sudo tailscale funnel --https=443 off` (or `sudo tailscale funnel reset`)
+  and `docker compose down`.
 
 ---
 
