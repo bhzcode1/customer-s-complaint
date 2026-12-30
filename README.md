@@ -1,47 +1,91 @@
-# Complaint extraction with a small fine-tuned LLM
+# Complaint Extraction API
 
-Reads a US consumer financial complaint written in free text and returns its key facts as JSON:
+Turn free-text US consumer financial complaints into six validated JSON fields, using a small fine-tuned LLM served behind a hardened FastAPI service.
+
+[![CI](https://github.com/bhzcode1/customer-s-complaint/actions/workflows/ci.yml/badge.svg)](https://github.com/bhzcode1/customer-s-complaint/actions/workflows/ci.yml)
 
 ```json
-{"product_group": "credit_card", "issue": "fees_interest", "company": "Citi",
- "amount_in_dispute": 35.0, "contacted_company_first": true, "requested_resolution": "refund"}
+{
+  "product_group": "credit_card",
+  "issue": "fees_interest",
+  "company": "Citi",
+  "amount_in_dispute": 35.0,
+  "contacted_company_first": true,
+  "requested_resolution": "refund"
+}
 ```
 
-The question behind the project: can a small model, trained on labels from a large one, get
-close enough at a fraction of the cost, run on an ordinary laptop, and be monitored once the
-complaints it sees start to look different?
+The service ships with three clients backed by the same validated API:
 
-**Status:** the full pipeline runs end to end, from raw data to a served model with drift
-monitoring. The repository contains multiple model experiments; see [Results](#results) and [Limits](#limits) for the exact model, dataset and evaluation caveats.
+| Client | Location | Best for |
+|---|---|---|
+| **Web UI** | served at `http://127.0.0.1:8000/` | Trying it out, manual review, internal tools |
+| **Browser extension** (Chrome / Edge, Manifest V3) | [`extension/`](extension/README.md) | Extracting while reading a complaint in the browser |
+| **HTTP API** | `POST /api/v1/extract` | Integrating with your own apps and scripts |
 
-## Architecture
+## Features
 
-The diagram separates the **offline training pipeline** from the **online inference service** and its monitoring loop.
+- **Validated output** — every non-null label is re-checked against the shared schema; the API never returns a partial label.
+- **No narrative leakage** — request logs record metadata, labels, latency and validity, never the raw complaint text.
+- **Production controls** — API-key auth (`API_KEY` / `API_KEYS` rotation), per-client rate limiting, request-body cap, JSON-only input, strict security headers, optional CORS allow-list, request IDs, log rotation and bounded inference queue.
+- **Two serving modes** — local fine-tuned model from `MODEL_DIR`, or `DEMO_MODE=1` for a zero-model rule-based trial.
+- **Hardened Docker deployment** — non-root user, read-only root filesystem, all capabilities dropped, `no-new-privileges`, read-only model mount, loopback-only port, `/ready` healthcheck, CPU-only PyTorch image (~2.2 GB).
+- **Ready to operate** — `/health` and `/ready` probes, standalone smoke test, drift monitoring, CI that lints, tests and builds/smoke-tests the container.
 
-![Customer Complaint Extraction architecture](docs/architecture.svg)
+---
 
-### How an extraction request works
+## Quick start (Docker)
 
-1. A client submits a complaint narrative to `POST /extract`.
-2. FastAPI validates the input and applies the configured API-key and rate-limit controls.
-3. The configured merged student model generates the six complaint fields.
-4. The output is checked against the shared label schema. If generation fails or validation fails, the API returns a safe null result rather than a partial label.
-5. The service returns structured JSON and appends request metadata to a JSONL log for later monitoring.
-
-### Example API request
+**Prerequisites:** Docker Engine / Docker Desktop with Compose v2.
 
 ```bash
-curl -X POST http://localhost:8000/extract \\
-  -H "Content-Type: application/json" \\
-  -H "X-API-Key: your-secret-key" \\
-  -d '{
-    "narrative": "I was charged an unexpected $350 interest fee by Citi. I contacted the bank and want a refund."
-  }'
+# 1. Create your environment file
+cp .env.example .env
 ```
 
-### Example response
+Edit `.env` and set at least:
 
-The following is an **illustrative example**, not a live model prediction. Actual extraction quality depends on the selected model and input.
+```bash
+API_KEY=<generate one: python3 -c "import secrets; print(secrets.token_urlsafe(32))">
+```
+
+Choose one extraction mode:
+
+```bash
+# A. Try it immediately without model weights (rule-based baseline):
+DEMO_MODE=1
+
+# B. Use the real fine-tuned model:
+DEMO_MODE=0
+MODEL_PATH=./models/qwen7b_student_05b/merged
+```
+
+Start the service:
+
+```bash
+mkdir -p data/logs
+docker compose up --build -d
+```
+
+Verify it is healthy and ready:
+
+```bash
+curl -s http://127.0.0.1:8000/health
+curl -s http://127.0.0.1:8000/ready
+```
+
+Open **http://127.0.0.1:8000/**, enter your API key and extract a complaint.
+
+### Try the API with curl
+
+```bash
+curl -s http://127.0.0.1:8000/api/v1/extract \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
+  -d '{"narrative":"I was charged an unexpected $350 interest fee by Citi. I contacted the bank and want a refund."}'
+```
+
+Example response:
 
 ```json
 {
@@ -56,80 +100,259 @@ The following is an **illustrative example**, not a live model prediction. Actua
   "valid": true,
   "notes": [],
   "latency_ms": 925,
-  "request_id": "example-request-id"
+  "request_id": "3b0c7e1e-8d2a-4f7e-9a31-2f1b6c4d5e6f"
 }
 ```
 
-The response envelope includes schema validity, validation notes, measured request latency and a request ID for tracing. The latency above is only an example; use the benchmark commands below for measurements on your hardware.
+> The values above are illustrative; actual quality depends on the selected model and input.
 
-## Use it
+### Load the browser extension (optional)
 
-Three ways in, all backed by the same validated API:
+1. Open `chrome://extensions` (or `edge://extensions`).
+2. Enable **Developer mode** → **Load unpacked** → select [`extension/`](extension/README.md).
+3. Open the popup, click ⚙, set the service URL (`http://127.0.0.1:8000`) and your API key.
 
-| Way | How | Best for |
-|---|---|---|
-| **Web UI** | `make run-demo` (rule-based demo extractor, no model needed) or `MODEL_DIR=... make run`, then open <http://127.0.0.1:8000/> | Trying it, manual review, internal tools |
-| **Browser extension** (Chrome / Edge, Manifest V3) | Load `extension/` unpacked; see [extension/README.md](extension/README.md) | Extracting while reading a complaint in the browser |
-| **API** | `POST /api/v1/extract` (alias `/extract`), `GET /api/v1/schema` | Integrating with your own tools |
+The extension defaults to `localhost` / `127.0.0.1` and requests per-host permission only when you configure a custom HTTPS server.
 
-The web UI is served by FastAPI itself (`web/`), needs no build step or CDN, and stores an
-API key only in the tab's `sessionStorage`. The extension keeps settings in
-`chrome.storage.local` and asks for per-host permission only when you configure a custom
-server URL.
+---
 
-For production: see [docs/PRODUCTION.md](docs/PRODUCTION.md) for the readiness review,
-security controls (CSP, CORS allow-list, body-size cap, API-key rotation, eager model load,
-log rotation), the Docker Compose setup, reverse-proxy notes and residual risks.
-`.env.example` documents every setting.
+## API reference
 
-## Data
+Base URL: `http://127.0.0.1:8000` (Compose binds loopback only by default).
 
-[CFPB Consumer Complaint Database](https://www.consumerfinance.gov/data-research/consumer-complaints/)
-(Hugging Face mirror): 16.6M complaints, 3.8M with a written narrative, 2015 to June 2026.
-Personal details are redacted by the CFPB (`XXXX`; from 2024 even years: `XX/XX/year>`).
+### Endpoints
 
-After cleaning and de-duplication (exact + MinHash near-duplicates, earliest copy kept), the data
-is split **by date**, so evaluation looks like deployment:
-
-| Split | Period | Rows | Sampling |
+| Method | Path | Auth | Description |
 |---|---|---|---|
-| train | 2015 to Jun 2025 | 20,000 | 2,000 per product group |
-| val | Jul to Dec 2025 | 5,000 | 500 per product group |
-| replay | Jan to Jun 2026 | 10,000 | natural mix (stands in for live traffic) |
+| `POST` | `/api/v1/extract` (alias `/extract`) | `X-API-Key` when configured | Extract the six fields from a complaint narrative |
+| `GET` | `/api/v1/schema` | public | Field vocabulary, limits, auth requirement and model name (no secrets) |
+| `GET` | `/health` | public | Liveness; `200` while the process is up |
+| `GET` | `/ready` | public | Readiness; `200` only when the model or demo extractor is loaded, else `503` |
+| `GET` | `/` | public | Bundled web UI |
+| `GET` | `/docs`, `/openapi.json` | public | Only available when `DOCS_ENABLED=1` |
 
-## Pipeline
+### `POST /api/v1/extract`
 
-| Phase | What | Code |
-|---|---|---|
-| 1 | Download narratives, data-quality gate | `data/check_data.py` |
-| 2 | Clean, dedupe, date split, sample | `data/prep.py` |
-| 3 | Label schema; teacher labels (Qwen2.5-14B on a free Kaggle GPU); 200-row gold set | `label/`, `notebooks/label_kaggle.ipynb` |
-| 5 (full) | Student on the 20k train labels, free Kaggle GPU | `notebooks/train_kaggle.ipynb` |
-| 4 | Evaluation harness; baselines (rules, prompted small models, teacher) | `eval/` |
-| 5 | LoRA fine-tuning of the student | `train/train_lora.py` |
-| 6 | Error analysis | `eval/errors.py` |
-| 7 | Merge + int8 quantisation, latency and cost | `train/package.py` |
-| 8 | HTTP service with request log | `serve/app.py` |
-| 9 | Replay 2026 traffic through the service, drift report | `monitor/` |
+Request body (`Content-Type: application/json`, max `MAX_BODY_BYTES`):
 
-Design notes, every decision and its reason, and an interview question per phase are in
-[NOTES.md](NOTES.md).
+```json
+{
+  "narrative": "I was charged an unexpected $350 interest fee by Citi...",
+  "complaint_id": "optional-id",
+  "received": "2026-12-30"
+}
+```
 
-### Label schema
+- `narrative` — required, non-blank string, max `MAX_INPUT_CHARS` characters.
+- `complaint_id` (≤128 chars) and `received` (≤32 chars) — optional metadata stored in the request log only.
+- Unknown fields are rejected (`422`).
 
-| Field | Values |
+Response:
+
+```json
+{
+  "label": { "...": "six fields or null" },
+  "valid": true,
+  "notes": [],
+  "latency_ms": 120,
+  "request_id": "uuid"
+}
+```
+
+When extraction or validation fails, `label` is `null`, `valid` is `false`, and `notes` explains why. The service never returns a partial label.
+
+### Error format and status codes
+
+Errors return JSON; every response includes `X-Request-ID`.
+
+| Status | Meaning |
 |---|---|
-| `product_group` | 10 groups; the CFPB's own filed product (known for every complaint) |
-| `issue` | 13 categories with a precedence order (`label/schema.py`) |
-| `company` | name as written, or null if redacted |
-| `amount_in_dispute` | number or null (no amount in ~65% of recent complaints) |
-| `contacted_company_first` | true / false / null |
-| `requested_resolution` | refund, deletion, correction, stop_contact, other, or null (explicit asks only) |
+| `401` | Missing or invalid API key |
+| `405` | Wrong method on `/extract` (`Allow: POST`) |
+| `413` | Body exceeds `MAX_BODY_BYTES`, or narrative exceeds `MAX_INPUT_CHARS` |
+| `415` | `Content-Type` is not JSON (`application/json` or `+json`), or body is compressed |
+| `422` | Request schema error; response is `{"detail": [{"loc","msg","type"}], "request_id": ...}` and never echoes the submitted text |
+| `429` | Rate limit exceeded (`Retry-After`) |
+| `500` | Unexpected server error; `{"error": "internal server error", "request_id": ...}` |
+| `503` | Model unavailable or busy past `QUEUE_TIMEOUT_SECONDS` (`Retry-After: 1`) |
 
-## Results
+---
 
-All numbers on the 200-row gold set (val, Jul-Dec 2025; product scored against the CFPB's own
-product). Full tables, decisions and caveats: [NOTES.md](NOTES.md), [MODEL_CARD.md](MODEL_CARD.md).
+## Configuration
+
+All settings are read from environment variables (`.env` is loaded by Compose and documented in [`.env.example`](.env.example)).
+
+| Variable | Default | Description |
+|---|---|---|
+| `API_KEY` | unset | Single client API key. **Required by `compose.yaml`**; leave unset only for local loopback use. |
+| `API_KEYS` | unset | Comma-separated keys for zero-downtime rotation; takes precedence over `API_KEY` when set. |
+| `MODEL_DIR` | unset | Container path to the merged model directory (Compose sets `/models/merged`). Required unless `DEMO_MODE=1`. |
+| `MODEL_PATH` | `./models/qwen7b_student_05b/merged` | Compose-only host path bind-mounted read-only to `/models/merged`. |
+| `DEMO_MODE` | `0` | `1` serves the deterministic rule-based extractor (no model; demo only, not the fine-tuned model). |
+| `INT8` | `0` | Dynamic int8 quantisation for the local model (0 = fp32; int8 broke the 135M pilot). |
+| `EAGER_LOAD` | `1` | Load the model during startup so `/ready` is accurate immediately. |
+| `MAX_INPUT_CHARS` | `20000` | Maximum narrative length (1–20000). |
+| `MAX_BODY_BYTES` | `262144` | Maximum raw request body size (64 B–10 MB). |
+| `RATE_LIMIT_PER_MIN` | `60` | Per-client requests per minute (`0` disables; in-memory, per process). |
+| `QUEUE_TIMEOUT_SECONDS` | `30` | Max seconds to wait for the single inference worker before `503` (`0` = wait forever). |
+| `REQUEST_LOG` | `data/logs/requests.jsonl` | JSONL request log path (container default `/data/logs/requests.jsonl`). |
+| `LOG_MAX_BYTES` | `50000000` | Rotate the log to `.1` after this size (`0` disables rotation). |
+| `CORS_ORIGINS` | empty | Comma-separated explicit origins (e.g. `chrome-extension://<id>,https://app.example.com`). `*` is rejected. Same-origin UI needs none. |
+| `DOCS_ENABLED` | `0` | Enable Swagger UI at `/docs` and `/openapi.json`. Keep `0` on the public internet. |
+| `TRUST_REQUEST_ID_HEADER` | `0` | Accept a sanitized client/proxy `X-Request-ID` (8–64 chars of `[A-Za-z0-9._:-]`). Enable only behind a trusted proxy. |
+
+Startup fails fast with a clear error if a setting is malformed (for example a blank `API_KEY`, invalid limit, bad CORS origin or missing `MODEL_DIR`).
+
+---
+
+## Architecture
+
+![Customer complaint extraction architecture](docs/architecture.svg)
+
+### Request flow
+
+1. A client (web UI, extension, curl or your app) sends `POST /api/v1/extract` with JSON and `X-API-Key`.
+2. The ASGI hardening middleware assigns/propagates `X-Request-ID`, adds security headers, enforces `Content-Type` and the raw body-size cap (including chunked uploads), and applies the CORS policy.
+3. The handler applies the per-client rate limit (before auth so key guessing is capped), checks the API key in constant time, and validates the narrative (length, UTF-8, no control characters or lone surrogates, no extra fields).
+4. The request waits for the single inference worker (bounded by `QUEUE_TIMEOUT_SECONDS`) and calls the configured extractor:
+   - `DEMO_MODE=1` → `serve/demo.py` (`RuleExtractor`, deterministic keyword baseline).
+   - `DEMO_MODE=0` → `train/predict.py` loads the merged model from `MODEL_DIR`.
+5. Model output is validated by `label/schema.py` and round-tripped through JSON. Invalid or non-finite output becomes `label: null` with notes; notes are bounded UTF-8-safe strings.
+6. The service returns the JSON envelope and appends one privacy-safe JSONL record (no narrative) to `REQUEST_LOG`.
+
+The inference worker is intentionally serialized behind one lock (the local model is not thread-safe). Plan for one worker per container; add replicas behind a shared rate limiter if you need more throughput.
+
+### Repository layout
+
+```
+serve/        FastAPI service, demo extractor, middleware
+label/        label schema, validation, keyword rules, gold-set helpers
+train/        LoRA training, prediction/inference, adapter packaging
+monitor/      traffic replay and drift monitor
+eval/         evaluation harness, baselines, benchmarks, error analysis
+web/          bundled CSP-safe web UI (no build step, no CDN)
+extension/    Manifest V3 browser extension
+data/         data checks/prep scripts, gold set, runtime logs (git-ignored)
+scripts/      deployment smoke test
+tests/        unit, edge-case, production and deployment-config tests
+docs/         production review guide and architecture diagram
+Dockerfile    CPU-only, non-root, healthchecked image
+compose.yaml  hardened local/self-hosted deployment
+```
+
+---
+
+## Production deployment
+
+### Docker Compose
+
+```bash
+cp .env.example .env
+# set API_KEY and MODEL_PATH (or DEMO_MODE=1)
+mkdir -p data/logs
+docker compose up --build -d
+python3 scripts/smoke_test.py --base-url http://127.0.0.1:8000 \
+  --api-key "$API_KEY" --wait 60 --expect-docs-disabled
+```
+
+What Compose gives you:
+
+- Port published on **`127.0.0.1:8000` only** — put a TLS-terminating reverse proxy in front for remote access.
+- Container runs as non-root `appuser`.
+- `read_only: true` root filesystem, `cap_drop: ALL`, `no-new-privileges`, tmpfs `/tmp`.
+- Model directory mounted read-only at `/models/merged`; `data/logs` is the only writable bind mount.
+- Refuses to start when `API_KEY` is empty (`${API_KEY:?...}`).
+- Healthcheck probes `/ready`, not `/health`, so a broken model marks the container unhealthy.
+
+### Without Compose
+
+```bash
+docker build -t complaint-extraction .
+docker run -d --name complaint-extraction \
+  -p 127.0.0.1:8000:8000 \
+  -e MODEL_DIR=/models/merged \
+  -e API_KEY="$API_KEY" \
+  -e RATE_LIMIT_PER_MIN=60 \
+  -v "$(pwd)/models/qwen7b_student_05b/merged:/models/merged:ro" \
+  -v "$(pwd)/data/logs:/data/logs" \
+  complaint-extraction
+```
+
+The image installs locked dependencies with **CPU-only PyTorch** (`uv pip install --torch-backend cpu`; CUDA/nvidia/triton packages excluded), so it runs on any CPU-only host and is roughly half the size of a CUDA build.
+
+### Public internet checklist
+
+- **TLS:** terminate HTTPS at Caddy or nginx and proxy to `127.0.0.1:8000`; never expose uvicorn directly.
+- **API key:** use a long random `API_KEY`; rotate with `API_KEYS=old,new`.
+- **Proxy headers:** run uvicorn with `--proxy-headers --forwarded-allow-ips=<proxy-ip>` so rate limiting sees real client IPs; enable `TRUST_REQUEST_ID_HEADER=1` only if the proxy sanitizes/generates `X-Request-ID`.
+- **Rate limiting:** the built-in limiter is in-memory and per worker — run one worker or add a shared limiter (e.g. nginx `limit_req`) when scaling.
+- **Docs:** keep `DOCS_ENABLED=0`.
+- **Logs:** treat `data/logs/requests.jsonl` as sensitive (labels can identify a complaint); restrict access and retention. On Linux ensure `data/logs` is writable by uid `1000` (`chown 1000:1000 data/logs`).
+- **CORS:** same-origin UI needs nothing; add explicit origins only for trusted frontends/extensions.
+
+Full deployment, reverse-proxy, key-rotation and security notes: **[docs/PRODUCTION.md](docs/PRODUCTION.md)**.
+
+---
+
+## Operations
+
+### Health and endpoints
+
+```bash
+curl -fsS http://127.0.0.1:8000/health   # liveness
+curl -fsS http://127.0.0.1:8000/ready    # readiness (200 or 503)
+```
+
+### Smoke test
+
+Stdlib-only end-to-end check (45 assertions with `--expect-docs-disabled`) covering security headers, auth, validation, error codes, UI assets and extraction:
+
+```bash
+python3 scripts/smoke_test.py --base-url https://complaints.example.com \
+  --api-key "$API_KEY" --wait 30 --expect-docs-disabled
+```
+
+### Logs and monitoring
+
+```bash
+docker compose logs -f
+docker compose ps
+tail -f data/logs/requests.jsonl
+```
+
+Each request log entry includes request ID, timestamp, optional `complaint_id`/`received`, word count, queue/latency timings, attempts, validity, label, notes and model name. Logs rotate at `LOG_MAX_BYTES`.
+
+Drift monitoring (run after collecting live traffic):
+
+```bash
+uv run --group ml python monitor/drift.py --log data/logs/requests.jsonl \
+  --ref-accuracy 0.482 --json-out reports/drift_summary.json
+```
+
+Replay benchmark (`monitor/replay.py`) and drift results are described in [reports/drift.md](reports/drift.md).
+
+### Model updates
+
+Replace the directory pointed to by `MODEL_PATH`, restart the stack, wait for `/ready == 200`, then run the smoke test and monitor drift.
+
+### Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Container unhealthy / `/ready` returns `503` | `docker compose logs`; verify `MODEL_PATH` exists and contains a valid merged model, or set `DEMO_MODE=1` for a trial. |
+| `API_KEY` missing error on `docker compose up` | Set a non-empty `API_KEY` in `.env`. |
+| `/extract` returns `401` | Send the key as `X-API-Key` matching `.env`. |
+| `/extract` returns `429` | Raise `RATE_LIMIT_PER_MIN` or add proxy-level limiter; wait for the window to reset. |
+| `data/logs` write errors | Ensure the host directory is writable by container uid `1000` (`chown 1000:1000 data/logs` on Linux). |
+| Slow first request | `EAGER_LOAD=1` loads the model at startup; watch `/ready` until `200`. |
+
+---
+
+## Model quality and research
+
+The project also includes the full research pipeline that produced the local model: CFPB data preparation, teacher labelling, LoRA fine-tuning, evaluation, packaging and drift analysis. Full decisions and caveats are in [NOTES.md](NOTES.md) and [MODEL_CARD.md](MODEL_CARD.md).
+
+All numbers below are on the 200-row gold set (val, Jul–Dec 2025):
 
 | Model | Valid JSON | Product | Issue | Company | Amount has / none | Contacted | Resolution |
 |---|---|---|---|---|---|---|---|
@@ -144,57 +367,75 @@ product). Full tables, decisions and caveats: [NOTES.md](NOTES.md), [MODEL_CARD.
 
 \* on all 5,000 val rows.
 
-**What the pilot shows**
-- Fine-tuning a 135M model on 1,600 teacher labels (160 min on a laptop CPU) gives valid JSON 99%
-  of the time and gets close to the 14B teacher on the fields copied from the text (company,
-  amount, contacted). Prompting larger untuned models (0.5B, 1.5B) does worse.
-- On the category fields (issue, resolution) it is weak. Error analysis traces most of the
-  resolution gap to the labels, not the model: it agrees 57% with its teacher but 26% with the gold
-  set, because the teacher labels used the first (v1) definitions. Prompt v2 fixes the definitions;
-  relabelling needs the GPU run.
-- The gold set itself shows the teacher's ceiling on these fields is set by definition clarity:
-  52% on issue and resolution under the first definitions.
+**Serving benchmarks**
+- Apple Silicon arm64 MPS (`Qwen2.5-0.5B-Instruct` merged, `eval/benchmark.py --rows 20`): cold load **3.01 s**, p50 **912.2 ms**, p95 **1,190.9 ms**, throughput **1.081 req/s**, peak RSS **624.5 MB**.
+- 2-core 2017 laptop CPU (135M fp32 pilot, batch 1): 513 MB model, ~6 s per complaint, 1.8 CPU-hours per 1,000 complaints. Dynamic int8 broke the 135M pilot (0/30 valid), so it serves fp32.
 
-**Serving and cost**
-- 2-core 2017 laptop CPU (135M fp32 pilot, batch size 1): 513 MB model, ~6 s per complaint, 1.8 CPU-hours per 1,000 complaints. PyTorch dynamic int8 broke the model (0/30 valid), so it serves fp32.
-- Apple Silicon arm64 MPS (`Qwen2.5-0.5B-Instruct` merged, `eval/benchmark.py --rows 20`): **cold load `3.01 s`**, **p50 `912.2 ms`**, **p95 `1,190.9 ms`**, **mean `925.1 ms`**, **throughput `1.081 req/s`**, **peak RSS `624.5 MB`**.
-- FastAPI hardening (`serve/app.py`): non-blank + max-length input validation (`422`/`413`), optional constant-time `X-API-Key` auth (`API_KEY`), per-client sliding-window rate limiting (`RATE_LIMIT_PER_MIN=60`, `429`), schema re-validation guard (never returns partial JSON), thread-safe JSONL logging, `/health` & `/ready` endpoints, and safe error responses with `X-Request-ID`.
+**Data splits:** CFPB Consumer Complaint Database (16.6M complaints, 3.8M with narratives, 2015–Jun 2026), cleaned and near-deduplicated, split by date: train 2015–Jun 2025 (20k sampled), val Jul–Dec 2025 (5k), replay Jan–Jun 2026 (10k natural mix). Personal details are redacted by the CFPB.
 
-## Production Deployment (Docker)
+**Important limitations**
+- **Model quality is the biggest risk.** On the gold set the current student reaches ~36.7% on `issue` and ~37.2% on `requested_resolution`; treat outputs as assistive suggestions that need review, not decisions. The gold set is model-labelled (199/200 by Claude), not human ground truth, and pilot scores are same-period.
+- **`DEMO_MODE=1` is the keyword baseline**, not the fine-tuned model — never use it for real extraction.
+- **No multi-tenancy** — authentication is a shared API key; the rate limit is per client IP.
+- **TLS and proxy** — not built in; always use a reverse proxy for remote access.
+- **Extension** — load-unpacked only; the API key is stored in `chrome.storage.local`.
 
-```bash
-cp .env.example .env          # set API_KEY (required) and MODEL_PATH (or DEMO_MODE=1 to try it)
-mkdir -p data/logs
-docker compose up --build -d  # binds 127.0.0.1:8000 only; put a TLS proxy in front for remote access
-make smoke API_KEY="$API_KEY" # end-to-end HTTP smoke test (scripts/smoke_test.py)
-```
+---
 
-Or without Compose:
+## Local development
+
+Requirements: Python 3.11, [uv](https://docs.astral.sh/uv/). On Windows set `PYTHONUTF8=1`.
 
 ```bash
-docker build -t complaint-extraction .
-docker run -p 127.0.0.1:8000:8000 \
-  -e MODEL_DIR=/models/merged \
-  -e API_KEY="$API_KEY" \
-  -e RATE_LIMIT_PER_MIN=60 \
-  -v "$(pwd)/models/qwen7b_student_05b/merged:/models/merged:ro" \
-  -v "$(pwd)/data/logs:/data/logs" \
-  complaint-extraction
+uv sync --group dev --group ml      # dev + ML/runtime dependencies
+uv run pytest                       # 115 tests, no model or download needed
+uvx ruff check label train serve monitor eval tests scripts
 ```
 
-The container runs as non-root, its healthcheck probes `/ready` (not `/health`), and
-`compose.yaml` adds a read-only root filesystem, drops all capabilities, sets
-`no-new-privileges`, maps `MODEL_PATH` onto `/models/merged` read-only, passes `DEMO_MODE`
-through and refuses to start without a non-empty `API_KEY`. The image installs the locked
-dependencies with CPU-only PyTorch (`uv pip install --torch-backend cpu`, CUDA wheels
-excluded), which keeps it ~2.2 GB instead of ~4 GB and runs on any CPU-only host. See
-[docs/PRODUCTION.md](docs/PRODUCTION.md) for the reverse-proxy, CORS and key-rotation recipe.
+Run locally:
 
-CI/CD (`.github/workflows/ci.yml`) runs `ruff check`, validates the extension manifest and
-web assets, runs `pytest -v`, then validates `compose.yaml`, builds the Docker image and runs
-`scripts/smoke_test.py` against the container (auth enabled, docs disabled).
+```bash
+# Rule-based demo mode (no model needed)
+make run-demo                       # http://127.0.0.1:8000/
 
-## Benchmarking & Reproducible Metrics
+# Real model
+MODEL_DIR=models/qwen7b_student_05b/merged make run
+```
+
+Make targets:
+
+| Target | Purpose |
+|---|---|
+| `make test` | Run pytest |
+| `make lint` | Run ruff |
+| `make run` / `make run-demo` | Run uvicorn with real model / demo extractor |
+| `make smoke API_KEY=...` | Smoke test a locally running server |
+| `make docker-config` | Validate compose config |
+| `make docker-build` / `docker-up` / `docker-down` | Docker workflow |
+
+### Research pipeline
+
+```bash
+uv run python data/check_data.py          # phase 1: ~1 GB CFPB download, once
+uv run python data/prep.py                # phase 2: clean, dedupe, split, sample
+# phase 3: run notebooks/label_kaggle.ipynb on Kaggle (GPU), copy labels to data/labels/
+uv run python eval/rules.py --split val
+uv run python eval/evaluate.py data/labels/val.jsonl
+
+# phases 5-7: LoRA fine-tune, evaluate, package merged model
+uv run --group ml python train/train_lora.py --model HuggingFaceTB/SmolLM2-135M-Instruct \
+    --labels data/labels/val_v1.jsonl --n-train 1600 --lr 3e-4 --max-len 768 --out models/pilot
+uv run --group ml python train/predict.py --adapter models/pilot/adapter --gold-only
+uv run python label/gold.py score data/predictions/student_pilot_val_gold.jsonl
+uv run --group ml python train/package.py --adapter models/pilot/adapter
+
+# phases 8-9: serve, replay and monitor drift
+MODEL_DIR=models/pilot/merged uv run --group ml uvicorn serve.app:app --port 8000
+MODEL_DIR=models/pilot/merged uv run --group ml python monitor/replay.py --per-month 100
+uv run --group ml python monitor/drift.py --ref-accuracy 0.515
+```
+
+### Benchmarking
 
 ```bash
 uv run --group ml python eval/benchmark.py --model models/qwen7b_student_05b/merged --rows 20 --out reports/benchmark.json
@@ -202,57 +443,19 @@ uv run python eval/evaluate.py data/predictions/student_qwen7b_05b_val_gold.json
 uv run --group ml python monitor/drift.py --log data/logs/requests_qwen7b_05b.jsonl --ref-accuracy 0.482 --json-out reports/drift_summary.json
 ```
 
-**Drift** (600 complaints from Jan-Jun 2026 replayed through the service): the monitor raises a
-retrain alert every month. Credit reporting falls from 75% of complaints to 0-2% (product-mix PSI
-3.7-7.9 on the true product, 1.7-2.4 on the model's answers, threshold 0.25) and the median
-complaint grows from 108 to 164-223 words. Valid output stays at 98-100%.
-See [reports/drift.md](reports/drift.md).
+---
 
-![drift](reports/drift.png)
+## Testing and CI
 
-## How to run
+- **115 tests** covering serving, production hardening, adversarial edge cases and deployment-config wiring (`tests/`).
+- **CI** (`.github/workflows/ci.yml`) on push/PR to `main`:
+  1. `lint-and-test`: install locked deps, `ruff`, validate extension manifest and web assets, run `pytest -v`.
+  2. `docker`: validate `compose.yaml`, build the image, run `scripts/smoke_test.py` against the container with auth and docs disabled.
 
-Needs Python 3.11 and [uv](https://docs.astral.sh/uv/). On Windows set `PYTHONUTF8=1`.
+## Documentation
 
-```bash
-uv sync                                   # core: data, labels, evaluation
-uv sync --group ml                        # + training, serving, monitoring (PyTorch CPU)
-uv run pytest                             # all tests, no download needed
-
-uv run python data/check_data.py          # phase 1: ~1 GB download, once
-uv run python data/prep.py                # phase 2: ~3 min
-# phase 3: run notebooks/label_kaggle.ipynb on Kaggle (GPU T4 x2), copy labels to data/labels/
-uv run python eval/rules.py --split val   # phase 4
-uv run python eval/evaluate.py data/labels/val.jsonl
-
-# phase 5-7 (CPU pilot; on a GPU use a larger --model and the full train labels)
-uv run --group ml python train/train_lora.py --model HuggingFaceTB/SmolLM2-135M-Instruct \
-    --labels data/labels/val_v1.jsonl --n-train 1600 --lr 3e-4 --max-len 768 --out models/pilot
-uv run --group ml python train/predict.py --adapter models/pilot/adapter --gold-only
-uv run python label/gold.py score data/predictions/student_pilot_val_gold.jsonl
-uv run --group ml python train/package.py --adapter models/pilot/adapter
-
-# phase 8-9
-MODEL_DIR=models/pilot/merged uv run --group ml uvicorn serve.app:app --port 8000
-MODEL_DIR=models/pilot/merged uv run --group ml python monitor/replay.py --per-month 100
-uv run --group ml python monitor/drift.py --ref-accuracy 0.515
-
-# no model at hand? try the web UI with the rule-based demo extractor:
-make run-demo                 # -> http://127.0.0.1:8000/
-```
-
-## Limits
-
-- **Pilot scale.** No GPU was available, so the student is 135M parameters trained on 1,600
-  val rows with teacher labels. The planned run (teacher labels for the 20k train rows with prompt
-  v2, a 0.5-1.5B student) is ready in `notebooks/label_kaggle.ipynb` and `train/train_lora.py`.
-- **Same-period evaluation.** The pilot trains and tests on Jul-Dec 2025 complaints (different
-  complaints, de-duplicated), so gold scores lack the time gap the design calls for; the 2026
-  replay covers it.
-- **Gold set by a model.** 199 of 200 gold rows were labelled blind by Claude from the text, using
-  the written definitions; it is a second-model reference, not human ground truth.
-- **Label definitions.** The teacher labels for val use prompt v1; the gold set uses v2.
-- **Redacted data.** Names, dates and, since 2024, years are removed by the CFPB, which caps what
-  any model can extract.
-- **Sampling.** The replay uses 100 complaints per month (600 of 10,000) to fit CPU time (40/month, 240 total, on the local MPS replay).
-- **Docker runtime check.** The image was built and `docker compose up` was smoke-tested locally on Docker Desktop (arm64) with `DEMO_MODE=1`, non-root user, read-only root filesystem and dropped capabilities: 45/45 checks passed and the healthcheck reached `healthy`. The real fine-tuned model was not loaded in the container because the weights are not in the repository; test that path on the deployment host. CI builds the image on amd64 and runs the same smoke test.
+- [docs/PRODUCTION.md](docs/PRODUCTION.md) — production readiness review, security recipe, deployment and verification record.
+- [extension/README.md](extension/README.md) — browser extension installation and permissions.
+- [MODEL_CARD.md](MODEL_CARD.md) — model details and evaluation caveats.
+- [NOTES.md](NOTES.md) — design decisions, pipeline phases and research notes.
+- [reports/drift.md](reports/drift.md) — drift analysis on 2026 replay traffic.
