@@ -20,7 +20,55 @@ jobs:
         run: uv sync --frozen --group dev --group ml
 
       - name: Lint with ruff
-        run: uvx ruff check label train serve monitor eval tests
+        run: uvx ruff check label train serve monitor eval tests scripts
+
+      - name: Validate extension manifest and web assets
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          ext = Path("extension")
+          manifest = json.loads((ext / "manifest.json").read_text())
+          assert manifest["manifest_version"] == 3
+          assert manifest["action"]["default_popup"] == "popup.html"
+          for size, rel in manifest["icons"].items():
+              assert (ext / rel).is_file(), rel
+          popup = (ext / "popup.html").read_text()
+          for asset in ("popup.css", "popup.js"):
+              assert (ext / asset).is_file()
+              assert asset in popup
+          assert "<script src=" in popup and "<script>" not in popup.replace("</script>", "")
+          web = Path("web")
+          for asset in ("index.html", "styles.css", "app.js", "favicon.svg"):
+              assert (web / asset).is_file(), asset
+          print("extension + web assets OK")
+          PY
 
       - name: Run pytest
         run: uv run pytest -v
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: lint-and-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate compose file
+        run: API_KEY=ci-secret docker compose config -q
+
+      - name: Build image
+        run: docker build -t complaint-extraction:ci .
+
+      - name: Smoke test container
+        run: |
+          docker run -d --name complaint-api \
+            -p 127.0.0.1:8000:8000 \
+            -e DEMO_MODE=1 \
+            -e API_KEY=ci-secret \
+            -e REQUEST_LOG=/tmp/requests.jsonl \
+            -e DOCS_ENABLED=0 \
+            complaint-extraction:ci
+          trap 'docker logs complaint-api || true; docker rm -f complaint-api || true' EXIT
+          python3 scripts/smoke_test.py --base-url http://127.0.0.1:8000 \
+            --api-key ci-secret --wait 60 --expect-docs-disabled

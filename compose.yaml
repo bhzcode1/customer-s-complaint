@@ -1,0 +1,36 @@
+services:
+  api:
+    build: .
+    image: complaint-extraction:latest
+    container_name: complaint-extraction
+    ports:
+      # Bound to loopback only. Put a TLS-terminating reverse proxy in front for remote access.
+      - "127.0.0.1:8000:8000"
+    environment:
+      MODEL_DIR: /models/merged
+      REQUEST_LOG: /data/logs/requests.jsonl
+      API_KEY: ${API_KEY:?Set API_KEY in .env before starting}
+      DEMO_MODE: ${DEMO_MODE:-0}
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-60}
+      MAX_INPUT_CHARS: ${MAX_INPUT_CHARS:-20000}
+      MAX_BODY_BYTES: ${MAX_BODY_BYTES:-262144}
+      QUEUE_TIMEOUT_SECONDS: ${QUEUE_TIMEOUT_SECONDS:-30}
+      TRUST_REQUEST_ID_HEADER: ${TRUST_REQUEST_ID_HEADER:-0}
+      LOG_MAX_BYTES: ${LOG_MAX_BYTES:-50000000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      EAGER_LOAD: ${EAGER_LOAD:-1}
+      DOCS_ENABLED: ${DOCS_ENABLED:-0}
+      INT8: ${INT8:-0}
+      HF_HOME: /tmp/hf
+    volumes:
+      # Host model directory (MODEL_PATH in .env) -> fixed container path MODEL_DIR=/models/merged.
+      - ${MODEL_PATH:-./models/qwen7b_student_05b/merged}:/models/merged:ro
+      - ./data/logs:/data/logs
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped

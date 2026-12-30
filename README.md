@@ -62,6 +62,26 @@ The following is an **illustrative example**, not a live model prediction. Actua
 
 The response envelope includes schema validity, validation notes, measured request latency and a request ID for tracing. The latency above is only an example; use the benchmark commands below for measurements on your hardware.
 
+## Use it
+
+Three ways in, all backed by the same validated API:
+
+| Way | How | Best for |
+|---|---|---|
+| **Web UI** | `make run-demo` (rule-based demo extractor, no model needed) or `MODEL_DIR=... make run`, then open <http://127.0.0.1:8000/> | Trying it, manual review, internal tools |
+| **Browser extension** (Chrome / Edge, Manifest V3) | Load `extension/` unpacked; see [extension/README.md](extension/README.md) | Extracting while reading a complaint in the browser |
+| **API** | `POST /api/v1/extract` (alias `/extract`), `GET /api/v1/schema` | Integrating with your own tools |
+
+The web UI is served by FastAPI itself (`web/`), needs no build step or CDN, and stores an
+API key only in the tab's `sessionStorage`. The extension keeps settings in
+`chrome.storage.local` and asks for per-host permission only when you configure a custom
+server URL.
+
+For production: see [docs/PRODUCTION.md](docs/PRODUCTION.md) for the readiness review,
+security controls (CSP, CORS allow-list, body-size cap, API-key rotation, eager model load,
+log rotation), the Docker Compose setup, reverse-proxy notes and residual risks.
+`.env.example` documents every setting.
+
 ## Data
 
 [CFPB Consumer Complaint Database](https://www.consumerfinance.gov/data-research/consumer-complaints/)
@@ -143,17 +163,34 @@ product). Full tables, decisions and caveats: [NOTES.md](NOTES.md), [MODEL_CARD.
 ## Production Deployment (Docker)
 
 ```bash
+cp .env.example .env          # set API_KEY (required) and MODEL_PATH (or DEMO_MODE=1 to try it)
+mkdir -p data/logs
+docker compose up --build -d  # binds 127.0.0.1:8000 only; put a TLS proxy in front for remote access
+make smoke API_KEY="$API_KEY" # end-to-end HTTP smoke test (scripts/smoke_test.py)
+```
+
+Or without Compose:
+
+```bash
 docker build -t complaint-extraction .
-docker run -p 8000:8000 \
+docker run -p 127.0.0.1:8000:8000 \
   -e MODEL_DIR=/models/merged \
-  -e API_KEY="change-me" \
+  -e API_KEY="$API_KEY" \
   -e RATE_LIMIT_PER_MIN=60 \
   -v "$(pwd)/models/qwen7b_student_05b/merged:/models/merged:ro" \
   -v "$(pwd)/data/logs:/data/logs" \
   complaint-extraction
 ```
 
-CI/CD (`.github/workflows/ci.yml`) runs `ruff check` and `pytest -v` on every push and pull request to `main`.
+The container runs as non-root, its healthcheck probes `/ready` (not `/health`), and
+`compose.yaml` adds a read-only root filesystem, drops all capabilities, sets
+`no-new-privileges`, maps `MODEL_PATH` onto `/models/merged` read-only, passes `DEMO_MODE`
+through and refuses to start without a non-empty `API_KEY`. See
+[docs/PRODUCTION.md](docs/PRODUCTION.md) for the reverse-proxy, CORS and key-rotation recipe.
+
+CI/CD (`.github/workflows/ci.yml`) runs `ruff check`, validates the extension manifest and
+web assets, runs `pytest -v`, then validates `compose.yaml`, builds the Docker image and runs
+`scripts/smoke_test.py` against the container (auth enabled, docs disabled).
 
 ## Benchmarking & Reproducible Metrics
 
@@ -197,6 +234,9 @@ uv run --group ml python train/package.py --adapter models/pilot/adapter
 MODEL_DIR=models/pilot/merged uv run --group ml uvicorn serve.app:app --port 8000
 MODEL_DIR=models/pilot/merged uv run --group ml python monitor/replay.py --per-month 100
 uv run --group ml python monitor/drift.py --ref-accuracy 0.515
+
+# no model at hand? try the web UI with the rule-based demo extractor:
+make run-demo                 # -> http://127.0.0.1:8000/
 ```
 
 ## Limits
