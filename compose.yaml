@@ -24,7 +24,7 @@ services:
       HF_HOME: /tmp/hf
     volumes:
       # Host model directory (MODEL_PATH in .env) -> fixed container path MODEL_DIR=/models/merged.
-      - ${MODEL_PATH:-./models/qwen7b_student_05b/merged}:/models/merged:ro
+      - ${MODEL_PATH:-./models/qwen7b_student_05b_balanced/merged}:/models/merged:ro
       - ./data/logs:/data/logs
     read_only: true
     tmpfs:

@@ -1,12 +1,22 @@
-"""Phase 5: LoRA fine-tuning of a small instruct model on teacher labels (CPU or GPU).
+"""Phase 5: LoRA fine-tuning of a small instruct model on teacher labels (CPU, MPS or CUDA).
 
 Loss is computed on the assistant's JSON only (the instruction and complaint are context, not
 something to learn to write). Seed, data, and all settings are saved next to the adapter so a
 run can be repeated.
 
+By default MPS/CUDA runs use bfloat16 (about 2x faster than fp32 on Apple Silicon) and no
+gradient checkpointing, which fits a 0.5B-1.5B student comfortably. `--balance` re-samples the
+training rows to equal counts per label class, which matters when the teacher labels came from a
+skewed slice of the data (see NOTES.md, phase 5 note on balanced training).
+
 Run (pilot on this laptop's CPU):
   uv run --group ml python train/train_lora.py --model HuggingFaceTB/SmolLM2-360M-Instruct \
       --labels data/labels/val_v1.jsonl --split val --n-train 1500 --out models/pilot
+
+Run (Qwen2.5-0.5B student on balanced teacher labels, Apple Silicon):
+  uv run --group ml python train/train_lora.py --model Qwen/Qwen2.5-0.5B-Instruct \
+      --labels data/labels/train_qwen7b_balanced.jsonl --split train \
+      --balance product_group --out models/qwen7b_student_05b_balanced
 """
 
 import argparse
@@ -14,6 +24,7 @@ import json
 import random
 import sys
 import time
+from collections import defaultdict
 from pathlib import Path
 
 import torch
@@ -45,17 +56,56 @@ def encode(tok, msgs, max_len):
     return torch.tensor(f_ids), torch.tensor(labels)
 
 
+def balance_data(data, fields, seed):
+    """Re-sample rows to the same count per class (tuple of `fields`), with replacement.
+
+    A natural (skewed) training sample makes the student reproduce that prior even when the
+    evaluation or production mix differs. Equalising class counts removes that bias.
+    """
+    buckets = defaultdict(list)
+    for row in data:
+        label = json.loads(row[1][2]["content"])
+        key = tuple(label.get(f) for f in fields)
+        buckets[key].append(row)
+    target = max(len(rows) for rows in buckets.values())
+    rng = random.Random(seed)
+    out = []
+    for key in sorted(buckets, key=lambda k: tuple("" if v is None else str(v) for v in k)):
+        rows = buckets[key]
+        out.extend(rows[rng.randrange(len(rows))] for _ in range(target))
+    rng.shuffle(out)
+    return out, {str(k): target for k in buckets}
+
+
+def collate(batch, pad_id):
+    """Pad a micro-batch to its longest sequence; ignored label positions stay -100."""
+    width = max(len(ids) for ids, _ in batch)
+    ids_out, labels_out, masks = [], [], []
+    for ids, labels in batch:
+        pad = width - len(ids)
+        ids_out.append(torch.cat([ids, torch.full((pad,), pad_id, dtype=ids.dtype)]))
+        labels_out.append(torch.cat([labels, torch.full((pad,), -100, dtype=labels.dtype)]))
+        masks.append(torch.cat([torch.ones(len(ids), dtype=torch.long), torch.zeros(pad, dtype=torch.long)]))
+    return torch.stack(ids_out), torch.stack(labels_out), torch.stack(masks)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--model", required=True)
     p.add_argument("--labels", type=Path, required=True, help="teacher labels JSONL")
     p.add_argument("--split", default="val", help="split the labels belong to")
     p.add_argument("--n-train", type=int, default=None, help="use the first N examples (md5 order)")
+    p.add_argument("--balance", nargs="*", default=[], metavar="FIELD",
+                   help="re-sample to equal counts per class of FIELD(s), e.g. product_group")
     p.add_argument("--epochs", type=float, default=1.0)
     p.add_argument("--lr", type=float, default=2e-4)
     p.add_argument("--rank", type=int, default=16)
+    p.add_argument("--batch-size", type=int, default=1, help="examples per forward/backward pass")
     p.add_argument("--grad-accum", type=int, default=8)
     p.add_argument("--max-len", type=int, default=1024)
+    p.add_argument("--dtype", choices=["auto", "float32", "bfloat16", "float16"], default="auto")
+    p.add_argument("--gradient-checkpointing", action="store_true",
+                   help="trade speed for memory on large students")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--max-minutes", type=float, default=None, help="stop (and save) after this long")
     p.add_argument("--out", type=Path, required=True)
@@ -70,6 +120,10 @@ def main():
         data = data[:a.n_train]
     if not data:
         raise SystemExit(f"No valid training examples found in {a.labels}")
+    balance_counts = None
+    if a.balance:
+        data, balance_counts = balance_data(data, a.balance, a.seed)
+        print(f"balanced by {a.balance}: {balance_counts} -> {len(data):,} rows/epoch", flush=True)
     print(f"{len(data):,} training examples from {a.labels}", flush=True)
 
     if torch.cuda.is_available():
@@ -78,11 +132,14 @@ def main():
         device = "mps"
     else:
         device = "cpu"
-    print(f"using device: {device}", flush=True)
+    dtype = {"auto": torch.bfloat16 if device in ("cuda", "mps") else torch.float32}.get(a.dtype)
+    if dtype is None:
+        dtype = getattr(torch, a.dtype)
+    print(f"using device: {device} ({dtype})", flush=True)
     tok = AutoTokenizer.from_pretrained(a.model)
-    model = AutoModelForCausalLM.from_pretrained(a.model, dtype=torch.float32).to(device)
-    if device in ("cuda", "mps"):
-        model.gradient_checkpointing_enable()  # keeps 0.5B-1.5B fp32 from exhausting 16 GB VRAM/unified memory
+    model = AutoModelForCausalLM.from_pretrained(a.model, dtype=dtype).to(device)
+    if a.gradient_checkpointing:
+        model.gradient_checkpointing_enable()  # keeps 0.5B-1.5B from exhausting 16 GB VRAM/unified memory
         model.enable_input_require_grads()
     model = get_peft_model(model, LoraConfig(
         r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05, task_type="CAUSAL_LM",
@@ -91,28 +148,38 @@ def main():
     opt = torch.optim.AdamW((q for q in model.parameters() if q.requires_grad), lr=a.lr)
 
     encoded = [encode(tok, msgs, a.max_len) for _, msgs in data]
-    total_steps = int(len(encoded) * a.epochs)
+    total_examples = int(len(encoded) * a.epochs)
+    batch_size = max(1, a.batch_size)
+    opt_steps_total = max(1, (total_examples + batch_size * a.grad_accum - 1) // (batch_size * a.grad_accum))
     sched = torch.optim.lr_scheduler.LambdaLR(  # linear warmup 3%, then linear decay
-        opt, lambda s: min(1.0, (s + 1) / max(1, total_steps // a.grad_accum * 0.03))
-        * max(0.0, 1 - s / max(1, total_steps // a.grad_accum)))
+        opt, lambda s: min(1.0, (s + 1) / max(1, opt_steps_total * 0.03))
+        * max(0.0, 1 - s / max(1, opt_steps_total)))
+
+    # One deterministic order per epoch; a fractional epoch uses a prefix of the next shuffle.
+    order = []
+    while len(order) < total_examples:
+        epoch = list(range(len(encoded)))
+        random.shuffle(epoch)
+        order.extend(epoch)
+    order = order[:total_examples]
 
     a.out.mkdir(parents=True, exist_ok=True)
     log = open(a.out / "train_log.jsonl", "w", encoding="utf-8")
     model.train()
-    start, running, step, seen = time.time(), [], 0, 0
-    order = list(range(len(encoded)))
-    for i in range(total_steps):
-        if i % len(order) == 0:
-            random.shuffle(order)
-        ids, labels = encoded[order[i % len(order)]]
-        loss = model(input_ids=ids[None].to(device), labels=labels[None].to(device)).loss
+    start, running, step, seen, micro = time.time(), [], 0, 0, 0
+    pad_id = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
+    for i in range(0, total_examples, batch_size):
+        chunk = [encoded[j] for j in order[i:i + batch_size]]
+        ids, labels, mask = collate(chunk, pad_id)
+        loss = model(input_ids=ids.to(device), labels=labels.to(device), attention_mask=mask.to(device)).loss
         if not torch.isfinite(loss):  # safety net: never let one bad example poison the weights
-            print(f"skipping example {order[i % len(order)]}: loss {loss.item()}", flush=True)
+            print(f"skipping micro-batch {i // batch_size}: loss {loss.item()}", flush=True)
             continue
         (loss / a.grad_accum).backward()
-        running.append(loss.item())
-        seen += 1
-        if (i + 1) % a.grad_accum == 0 or i + 1 == total_steps:
+        running.extend([loss.item()] * len(chunk))
+        seen += len(chunk)
+        micro += 1
+        if micro % a.grad_accum == 0 or i + batch_size >= total_examples:
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
@@ -136,8 +203,9 @@ def main():
     model.save_pretrained(a.out / "adapter")
     tok.save_pretrained(a.out / "adapter")
     cfg = {**{k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()},
+           "balance_counts": balance_counts,
            "examples_seen": seen, "steps": step, "minutes": round((time.time() - start) / 60, 1),
-           "torch": torch.__version__, "device": device}
+           "torch": torch.__version__, "device": device, "dtype": str(dtype)}
     (a.out / "config.json").write_text(json.dumps(cfg, indent=2))
     print("saved", a.out, cfg, flush=True)
 

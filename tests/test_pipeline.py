@@ -35,6 +35,22 @@ def test_psi():
     assert drift.psi({"x": 0.55, "y": 0.45}, a) < 0.1
 
 
+def test_balance_data_equalises_class_counts_and_is_seeded():
+    from train_lora import balance_data
+
+    groups = ["a", "a", "a", "b", "b", "c"]
+    rows = [
+        (str(i), [{"role": "system", "content": "s"}, {"role": "user", "content": "u"},
+                  {"role": "assistant", "content": json.dumps({**LABEL, "product_group": g})}])
+        for i, g in enumerate(groups)
+    ]
+    out, counts = balance_data(rows, ["product_group"], seed=0)
+    assert len(out) == 9 and set(counts.values()) == {3}
+    got = [json.loads(r[1][2]["content"])["product_group"] for r in out]
+    assert {g: got.count(g) for g in "abc"} == {"a": 3, "b": 3, "c": 3}
+    assert balance_data(rows, ["product_group"], seed=0) == (out, counts)
+
+
 def rec(month, product, valid=True, cid=None, words=100):
     label = {**LABEL, "product_group": product} if valid else None
     return {"time": "2026-11-24T00:00:00+00:00", "received": f"{month}-15", "complaint_id": cid,

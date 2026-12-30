@@ -15,7 +15,7 @@ deployable beyond a research repo, and the risks that remain.
 | **Model lifecycle** | Model loaded on first `/extract`; `/ready` stayed 503 until the first request happened. | `EAGER_LOAD=1` (default) loads the model in the FastAPI lifespan, so `/ready` reflects real readiness before traffic arrives. Load failures are logged with `request_id` and return `503`; `EAGER_LOAD=0` restores lazy loading. `DEMO_MODE=1` swaps in the deterministic rules baseline and logs a warning. |
 | **Privacy & logging** | JSONL request log held labels, latency, validity; no narrative. | Same fields (narrative never written); log size-rotated at `LOG_MAX_BYTES` (`requests.jsonl` → `requests.jsonl.1`); log-write failure is logged but does not fail the user request. |
 | **Deployment** | Single non-root `Dockerfile` with healthcheck. | Dockerfile also ships `web/`; `compose.yaml` runs read-only root FS, `cap_drop: ALL`, `no-new-privileges`, tmpfs `/tmp`, read-only model mount, logs volume, loopback-only port binding, requires `API_KEY`; `Makefile` for common tasks; CI validates extension/web assets in addition to ruff + pytest. |
-| **Tests** | 44 tests. | 71 new tests (115 total): `tests/test_production.py` (headers, CSP, CORS, API-key rotation, body limits, log rotation/no-narrative, limiter eviction, demo mode, eager load, web/extension assets), `tests/test_edge_cases.py` (boundary lengths, Unicode/astral payloads, lone surrogates, control chars, extra fields, 415/405/413/422 matrix, static traversal, non-finite model outputs, non-ASCII API key, notes/label encoding guards, flaky-model retry, queue timeout, concurrency, failed-auth budget, request-ID trust, log failure, slow model vs liveness) and `tests/test_deploy_config.py` (Dockerfile, compose, `.env.example`, ignore files, Makefile, CI workflow, smoke script). |
+| **Tests** | 44 tests. | 72 new tests (116 total): `tests/test_production.py` (headers, CSP, CORS, API-key rotation, body limits, log rotation/no-narrative, limiter eviction, demo mode, eager load, web/extension assets), `tests/test_edge_cases.py` (boundary lengths, Unicode/astral payloads, lone surrogates, control chars, extra fields, 415/405/413/422 matrix, static traversal, non-finite model outputs, non-ASCII API key, notes/label encoding guards, flaky-model retry, queue timeout, concurrency, failed-auth budget, request-ID trust, log failure, slow model vs liveness) and `tests/test_deploy_config.py` (Dockerfile, compose, `.env.example`, ignore files, Makefile, CI workflow, smoke script). |
 | **Adversarial hardening** | Validation errors echoed raw inputs (including lone surrogates that crashed JSON encoding → 500); non-finite model amounts passed schema validation; a non-ASCII `X-API-Key` header crashed constant-time comparison → 500; model notes could be non-serialisable/NaN/lone-surrogate → 500 after inference; `complaint_id`/`received` controls, negative `Content-Length`, and CORS origins with whitespace/bad ports were not rejected. | Custom `RequestValidationError` handler returns compact `{loc, msg, type}` errors plus `request_id` and never reflects input; narrative rejects lone surrogates and C0 control chars other than `\n\r\t`; schema rejects NaN/±Infinity; labels are JSON/UTF-8 round-tripped before being returned; notes are coerced to a bounded list (≤20) of UTF-8-safe strings (≤500 chars); API keys are compared as bytes so non-ASCII headers return `401`; unknown JSON fields are rejected (`extra="forbid"`); `/extract` requires `application/json` (or `+json`) with no content-encoding; wrong methods return `405` with `Allow`; negative/malformed `Content-Length` → `400`; oversize bodies → `413` with `Connection: close`; bounded inference queue returns `503` + `Retry-After`; failed auth consumes the rate-limit budget; the `500` handler carries the full security-header set; CORS origins are validated for scheme/host/port/whitespace. Trusted proxy `X-Request-ID` is opt-in (`TRUST_REQUEST_ID_HEADER`, default off). |
 | **Deployment & CI** | Dockerfile only; no compose file, env template, smoke test or Docker CI job; image healthcheck used `/health` (liveness) so a container with a broken model was reported healthy. | `Dockerfile` healthcheck now probes `/ready`; `compose.yaml` maps `MODEL_PATH` → `/models/merged` matching `MODEL_DIR`, passes `DEMO_MODE` through, requires a non-empty `API_KEY` (`.env.example` ships an empty `API_KEY=`), and runs read-only with dropped capabilities. `scripts/smoke_test.py` (stdlib only) performs 45 end-to-end HTTP checks. The image installs locked dependencies with CPU-only PyTorch (`--torch-backend cpu`, CUDA/nvidia/triton packages excluded) instead of multi-GB CUDA wheels. CI now has a `docker` job that validates compose, builds the image, and runs the smoke test against the container with auth and docs disabled. |
 
@@ -37,8 +37,8 @@ the key is kept in `sessionStorage` for that tab and sent as `X-API-Key`.
 With a real model:
 
 ```bash
-MODEL_DIR=models/qwen7b_student_05b/merged uv run --group ml uvicorn serve.app:app --host 127.0.0.1 --port 8000
-# or: MODEL_DIR=models/qwen7b_student_05b/merged make run
+MODEL_DIR=models/qwen7b_student_05b_balanced/merged uv run --group ml uvicorn serve.app:app --host 127.0.0.1 --port 8000
+# or: MODEL_DIR=models/qwen7b_student_05b_balanced/merged make run
 ```
 
 ### B. Browser extension (Chrome / Edge, Manifest V3)
@@ -82,7 +82,7 @@ or model unavailable.
 cp .env.example .env
 # edit .env:
 #   API_KEY=<output of: python -c "import secrets; print(secrets.token_urlsafe(32))">
-#   and either MODEL_PATH=./path/to/merged-model (default: ./models/qwen7b_student_05b/merged)
+#   and either MODEL_PATH=./path/to/merged-model (default: ./models/qwen7b_student_05b_balanced/merged)
 #   or DEMO_MODE=1 for a no-model trial. compose refuses to start with an empty API_KEY.
 mkdir -p data/logs
 docker compose up --build -d
@@ -156,7 +156,7 @@ python scripts/smoke_test.py --base-url https://complaints.example.com \
 
 # Drift report from the request log (same command as the README):
 uv run --group ml python monitor/drift.py --log data/logs/requests.jsonl \
-  --ref-accuracy 0.482 --json-out reports/drift_summary.json
+  --ref-accuracy 0.605 --json-out reports/drift_summary.json
 
 # Smoke checks:
 curl -fsS http://127.0.0.1:8000/health
@@ -175,11 +175,12 @@ are in request bodies and are not logged).
 
 ## 5. Residual risks and honest limits
 
-- **Model quality is the biggest product risk.** On the 200-row gold set the 0.5B student
-  reaches 36.7% on `issue` and 37.2% on `requested_resolution` (teacher ceiling ~52% under
-  v1 definitions). Treat outputs as assistive suggestions that need review, not decisions.
-  The gold set is model-labelled (199/200 by Claude), not human ground truth, and the
-  same-period evaluation caveat in the README still applies.
+- **Model quality is the biggest product risk.** On the 200-row gold set the balanced 0.5B
+  student reaches 53.0% on `issue` (macro-F1 0.404) and 60.0% on `requested_resolution`
+  (macro-F1 0.349), up from 36.7% / 37.2% with the original 500-example model. Treat outputs
+  as assistive suggestions that need review, not decisions. The gold set is model-labelled
+  (199/200 by Claude), not human ground truth, and the same-period evaluation caveat in the
+  README still applies.
 - **`DEMO_MODE=1` is the keyword baseline**, not the fine-tuned model. It exists for UI/API
   trials and must not be used for real extraction; `/health` reports
   `rules-demo (not the fine-tuned model)` so it is visible.
@@ -188,26 +189,28 @@ are in request bodies and are not logged).
   you need per-user controls.
 - **Rate limiter is per process and in-memory** (resets on restart; single-worker only).
 - **Inference is serialized** behind one model lock; one request runs at a time per worker.
-  Plan capacity with the benchmark numbers in the README (p50 ~0.9 s on Apple MPS, ~6 s on
-  a 2-core CPU for the 135M pilot).
+  Plan capacity with the benchmark numbers in the README (p50 ~1.24 s on Apple MPS, ~6 s on
+  a 2-core CPU for the 135M pilot, ~20 s for the 0.5B model in the CPU Docker container on a
+  Mac).
 - **No built-in TLS.** Always use a reverse proxy for remote access.
 - **Extension is load-unpacked only.** It is not published to the Chrome Web Store/Edge
   Add-ons; store publication needs review, listing assets and a privacy policy. The API key
   is stored in `chrome.storage.local` (plain text in the browser profile) — anyone with
   access to that profile can read it, as with any extension secret.
-- **Container validation used `DEMO_MODE=1`.** `docker build` and `docker compose up` were
-  executed on Docker Desktop (macOS arm64): the healthcheck reached `healthy`, the container
+- **Container validation.** `docker build` and `docker compose up` were executed on Docker
+  Desktop (macOS arm64): the healthcheck reached `healthy`, the container
   user/mounts/read-only/capability settings were verified, and all 45 smoke checks passed
-  against the container. The fine-tuned model weights are not in the repository, so real
-  model loading inside the container (load time vs. healthcheck start period, memory) has
-  not been exercised locally; CI builds on amd64 and runs the demo smoke test. Validate the
-  real-model path on the deployment host before routing production traffic.
+  against the container with `DEMO_MODE=1`. The real balanced model was also mounted
+  read-only (`DEMO_MODE=0`, weights are not stored in the repository): `/ready` returned 200,
+  44 local smoke checks passed, and a sample extraction took ~20 s on CPU. CI builds on amd64
+  and runs the demo smoke test. Validate load time, memory and latency on the deployment host
+  before routing production traffic.
 - **`data/` preprocessing scripts** still expect the full CFPB download; Hashing/duckdb
   steps are unchanged research code.
 
 ## 6. Verification performed
 
-- `python -m pytest -q` → **115 passed** (`tests/test_serve.py`, `tests/test_production.py`,
+- `python -m pytest -q` → **116 passed** (`tests/test_serve.py`, `tests/test_production.py`,
   `tests/test_edge_cases.py`, `tests/test_deploy_config.py`, plus the original 44 tests).
 - `ruff check label train serve monitor eval tests scripts` → all checks passed.
 - `deno lint web/app.js extension/popup.js` → clean; JS syntax check passed.

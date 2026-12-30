@@ -9,7 +9,7 @@ test:
 lint:
 	uvx ruff check label train serve monitor eval tests scripts
 
-# Run the real model (set MODEL_DIR, e.g. MODEL_DIR=models/qwen7b_student_05b/merged make run)
+# Run the real model (set MODEL_DIR, e.g. MODEL_DIR=models/qwen7b_student_05b_balanced/merged make run)
 run:
 	uv run --group ml uvicorn serve.app:app --host 127.0.0.1 --port 8000 --no-server-header
 

@@ -25,7 +25,7 @@ Production controls (all stdlib + FastAPI, no extra dependencies):
 - Eager model load on startup when MODEL_DIR is set (EAGER_LOAD=0 restores lazy loading).
 - DEMO_MODE=1 swaps in the deterministic rule-based extractor so the UI works without a model.
 
-Run:  MODEL_DIR=models/qwen7b_student_05b/merged uv run --group ml uvicorn serve.app:app --port 8000
+Run:  MODEL_DIR=models/qwen7b_student_05b_balanced/merged uv run --group ml uvicorn serve.app:app --port 8000
 """
 
 import hmac

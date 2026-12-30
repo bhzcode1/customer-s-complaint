@@ -2,7 +2,7 @@
 
 Measures real performance on the current host (CPU, CUDA, or Apple Silicon MPS).
 Run:
-  uv run --group ml python eval/benchmark.py --model models/qwen7b_student_05b/merged --rows 20
+  uv run --group ml python eval/benchmark.py --model models/qwen7b_student_05b_balanced/merged --rows 20
 """
 
 import argparse

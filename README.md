@@ -57,7 +57,7 @@ DEMO_MODE=1
 
 # B. Use the real fine-tuned model:
 DEMO_MODE=0
-MODEL_PATH=./models/qwen7b_student_05b/merged
+MODEL_PATH=./models/qwen7b_student_05b_balanced/merged
 ```
 
 Start the service:
@@ -187,7 +187,7 @@ All settings are read from environment variables (`.env` is loaded by Compose an
 | `API_KEY` | unset | Single client API key. **Required by `compose.yaml`**; leave unset only for local loopback use. |
 | `API_KEYS` | unset | Comma-separated keys for zero-downtime rotation; takes precedence over `API_KEY` when set. |
 | `MODEL_DIR` | unset | Container path to the merged model directory (Compose sets `/models/merged`). Required unless `DEMO_MODE=1`. |
-| `MODEL_PATH` | `./models/qwen7b_student_05b/merged` | Compose-only host path bind-mounted read-only to `/models/merged`. |
+| `MODEL_PATH` | `./models/qwen7b_student_05b_balanced/merged` | Compose-only host path bind-mounted read-only to `/models/merged`. |
 | `DEMO_MODE` | `0` | `1` serves the deterministic rule-based extractor (no model; demo only, not the fine-tuned model). |
 | `INT8` | `0` | Dynamic int8 quantisation for the local model (0 = fp32; int8 broke the 135M pilot). |
 | `EAGER_LOAD` | `1` | Load the model during startup so `/ready` is accurate immediately. |
@@ -273,7 +273,7 @@ docker run -d --name complaint-extraction \
   -e MODEL_DIR=/models/merged \
   -e API_KEY="$API_KEY" \
   -e RATE_LIMIT_PER_MIN=60 \
-  -v "$(pwd)/models/qwen7b_student_05b/merged:/models/merged:ro" \
+  -v "$(pwd)/models/qwen7b_student_05b_balanced/merged:/models/merged:ro" \
   -v "$(pwd)/data/logs:/data/logs" \
   complaint-extraction
 ```
@@ -326,7 +326,7 @@ Drift monitoring (run after collecting live traffic):
 
 ```bash
 uv run --group ml python monitor/drift.py --log data/logs/requests.jsonl \
-  --ref-accuracy 0.482 --json-out reports/drift_summary.json
+  --ref-accuracy 0.605 --json-out reports/drift_summary.json
 ```
 
 Replay benchmark (`monitor/replay.py`) and drift results are described in [reports/drift.md](reports/drift.md).
@@ -360,21 +360,32 @@ All numbers below are on the 200-row gold set (val, Jul–Dec 2025):
 | Qwen2.5-0.5B, prompted, no tuning | 100% | 19.4%* | 23.0% | 71.5% | 72.4% / 42.3% | 64.0% | 12.5% |
 | Qwen2.5-1.5B, prompted, no tuning | 83.5% | 40.7% | 26.9% | 79.0% | 77.6% / 86.4% | 73.7% | 38.9% |
 | **student: SmolLM2-135M + LoRA (CPU pilot, 1,600 v1 ex.)** | 99.0% | 51.5% | 27.3% | 79.3% | 81.0% / 90.7% | 75.3% | 26.3% |
-| **student: Qwen2.5-0.5B + LoRA (MPS, 500 7B v2 ex.)** | **99.5%** | 48.2% | 36.7% | 68.8% | 75.9% / 92.2% | 74.4% | 37.2% |
+| student: Qwen2.5-0.5B + LoRA (MPS, 500 7B v2 ex.) | 99.5% | 48.2% | 36.7% | 68.8% | 75.9% / 92.2% | 74.4% | 37.2% |
+| **student: Qwen2.5-0.5B + LoRA (MPS, 1,250 balanced 7B v2 ex. + rule-distilled resolution)** | **100%** | 60.5% | 53.0% | 79.0% | 77.6% / 95.8% | 76.0% | 60.0% |
 | teacher: Qwen2.5-3B-Instruct (prompt v2, MPS) | 78.0% | — | 41.0% | 79.5% | 75.6% / **97.3%** | 59.0% | 36.5% |
 | teacher: qwen2.5-coder:7b (prompt v2, Ollama) | **100%** | — | **61.0%** | 85.5% | 81.0% / 93.7% | **88.0%** | 44.5% |
+| teacher: Qwen2.5-7B-Instruct 4-bit, focused resolution prompt (MLX) | — | — | — | — | — | — | 63.5% |
 | teacher: Qwen2.5-14B-AWQ (prompt v1, Kaggle) | 100% | **60.0%** | 50.5% | **88.5%** | **84.5%** / 94.4% | 86.5% | 46.5% |
 
 \* on all 5,000 val rows.
 
+The deployed student was retrained on 1,250 teacher-labelled train examples (the original
+md5-ordered 500 plus 750 new rows, 75 per product group, to remove the skewed training sample).
+`requested_resolution` targets in those 1,250 rows were relabelled with the deterministic
+explicit-request rules (`eval/rules.py`), because the 7B teacher systematically over-predicted
+non-null resolutions (9% null vs 42% in gold). Macro-F1: issue 0.404 (was 0.237),
+requested_resolution 0.349 (was 0.323; the rule-distilled labels match gold nulls but rarely
+use the rare `other`/`correction` classes).
+
 **Serving benchmarks**
-- Apple Silicon arm64 MPS (`Qwen2.5-0.5B-Instruct` merged, `eval/benchmark.py --rows 20`): cold load **3.01 s**, p50 **912.2 ms**, p95 **1,190.9 ms**, throughput **1.081 req/s**, peak RSS **624.5 MB**.
+- Apple Silicon arm64 MPS (`Qwen2.5-0.5B-Instruct` balanced merged, `eval/benchmark.py --rows 20`): cold load **5.42 s**, p50 **1,236.5 ms**, p95 **1,774.9 ms**, throughput **0.814 req/s**, peak RSS **627.6 MB**.
+- Docker Desktop CPU container on the same Mac (real model mounted read-only): `/ready` healthy, 44 local smoke checks passed, one sample extraction took **~20 s** (fp32 CPU, single worker). Measure on your deployment host before sizing.
 - 2-core 2017 laptop CPU (135M fp32 pilot, batch 1): 513 MB model, ~6 s per complaint, 1.8 CPU-hours per 1,000 complaints. Dynamic int8 broke the 135M pilot (0/30 valid), so it serves fp32.
 
 **Data splits:** CFPB Consumer Complaint Database (16.6M complaints, 3.8M with narratives, 2015–Jun 2026), cleaned and near-deduplicated, split by date: train 2015–Jun 2025 (20k sampled), val Jul–Dec 2025 (5k), replay Jan–Jun 2026 (10k natural mix). Personal details are redacted by the CFPB.
 
 **Important limitations**
-- **Model quality is the biggest risk.** On the gold set the current student reaches ~36.7% on `issue` and ~37.2% on `requested_resolution`; treat outputs as assistive suggestions that need review, not decisions. The gold set is model-labelled (199/200 by Claude), not human ground truth, and pilot scores are same-period.
+- **Model quality is the biggest risk.** On the gold set the current student reaches 53.0% on `issue` and 60.0% on `requested_resolution` (macro-F1 0.404 / 0.349); treat outputs as assistive suggestions that need review, not decisions. The gold set is model-labelled (199/200 by Claude), not human ground truth, and scores are same-period. The resolution labels come from deterministic rules, so rare resolution classes (`other`, `correction`, `stop_contact`) have low recall.
 - **`DEMO_MODE=1` is the keyword baseline**, not the fine-tuned model — never use it for real extraction.
 - **No multi-tenancy** — authentication is a shared API key; the rate limit is per client IP.
 - **TLS and proxy** — not built in; always use a reverse proxy for remote access.
@@ -388,7 +399,7 @@ Requirements: Python 3.11, [uv](https://docs.astral.sh/uv/). On Windows set `PYT
 
 ```bash
 uv sync --group dev --group ml      # dev + ML/runtime dependencies
-uv run pytest                       # 115 tests, no model or download needed
+uv run pytest                       # 116 tests, no model or download needed
 uvx ruff check label train serve monitor eval tests scripts
 ```
 
@@ -399,7 +410,7 @@ Run locally:
 make run-demo                       # http://127.0.0.1:8000/
 
 # Real model
-MODEL_DIR=models/qwen7b_student_05b/merged make run
+MODEL_DIR=models/qwen7b_student_05b_balanced/merged make run
 ```
 
 Make targets:
@@ -423,6 +434,18 @@ uv run python eval/rules.py --split val
 uv run python eval/evaluate.py data/labels/val.jsonl
 
 # phases 5-7: LoRA fine-tune, evaluate, package merged model
+# Deployed student: 1,250 teacher labels (500 original + 750 balanced, 75 per product group),
+# with requested_resolution distilled from eval/rules.py (strict explicit-request reading).
+uv run --group ml python train/train_lora.py --model Qwen/Qwen2.5-0.5B-Instruct \
+    --labels data/labels/train_qwen7b_combined_rulesres.jsonl --split train \
+    --epochs 1 --lr 2e-4 --rank 16 --grad-accum 8 --max-len 768 \
+    --out models/qwen7b_student_05b_balanced_rulesres
+uv run --group ml python train/predict.py --adapter models/qwen7b_student_05b_balanced_rulesres/merged \
+    --split val --gold-only --out data/predictions/student_qwen7b_05b_balanced_merged_val_gold.jsonl
+uv run python eval/evaluate.py data/predictions/student_qwen7b_05b_balanced_merged_val_gold.jsonl \
+    --split val --json-out reports/eval_qwen7b_05b_balanced.json
+
+# CPU pilot (kept for reference)
 uv run --group ml python train/train_lora.py --model HuggingFaceTB/SmolLM2-135M-Instruct \
     --labels data/labels/val_v1.jsonl --n-train 1600 --lr 3e-4 --max-len 768 --out models/pilot
 uv run --group ml python train/predict.py --adapter models/pilot/adapter --gold-only
@@ -438,16 +461,16 @@ uv run --group ml python monitor/drift.py --ref-accuracy 0.515
 ### Benchmarking
 
 ```bash
-uv run --group ml python eval/benchmark.py --model models/qwen7b_student_05b/merged --rows 20 --out reports/benchmark.json
+uv run --group ml python eval/benchmark.py --model models/qwen7b_student_05b_balanced/merged --rows 20 --out reports/benchmark.json
 uv run python eval/evaluate.py data/predictions/student_qwen7b_05b_val_gold.jsonl --json-out reports/eval.json
-uv run --group ml python monitor/drift.py --log data/logs/requests_qwen7b_05b.jsonl --ref-accuracy 0.482 --json-out reports/drift_summary.json
+uv run --group ml python monitor/drift.py --log data/logs/requests_qwen7b_05b.jsonl --ref-accuracy 0.605 --json-out reports/drift_summary.json
 ```
 
 ---
 
 ## Testing and CI
 
-- **115 tests** covering serving, production hardening, adversarial edge cases and deployment-config wiring (`tests/`).
+- **116 tests** covering serving, production hardening, adversarial edge cases and deployment-config wiring (`tests/`).
 - **CI** (`.github/workflows/ci.yml`) on push/PR to `main`:
   1. `lint-and-test`: install locked deps, `ruff`, validate extension manifest and web assets, run `pytest -v`.
   2. `docker`: validate `compose.yaml`, build the image, run `scripts/smoke_test.py` against the container with auth and docs disabled.

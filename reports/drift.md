@@ -1,5 +1,10 @@
 # Replay drift report
 
+> Historical report from the original 500-example student (product accuracy 48.2% on val).
+> The currently deployed balanced student scores 60.5% product accuracy on the gold set;
+> rerun `monitor/replay.py` and `monitor/drift.py --ref-accuracy 0.605` after deployment to
+> refresh this baseline.
+
 Reference: natural traffic 2023-01-01 to 2025-07-01 (1,951,949 complaints), median 108 words, credit_reporting 75% of complaints. Product accuracy on val: 48.2%.
 
 ![drift](drift.png)
