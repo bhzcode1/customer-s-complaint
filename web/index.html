@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Turn a consumer financial complaint into validated structured JSON.">
+  <title>Complaint Extractor</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/favicon.svg" alt="" width="36" height="36">
+      <div>
+        <h1>Complaint Extractor</h1>
+        <p class="tagline">Turn a consumer complaint into validated JSON</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="service-status" class="pill pill-muted" role="status">Checking service…</span>
+      <button id="settings-toggle" class="btn btn-ghost" type="button" aria-expanded="false" aria-controls="settings-panel">API key</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel input-panel" aria-labelledby="input-title">
+      <div class="panel-head">
+        <h2 id="input-title">Complaint narrative</h2>
+        <span id="char-count" class="hint">0 / 20,000</span>
+      </div>
+
+      <div id="settings-panel" class="settings" hidden>
+        <label for="api-key">API key <span class="hint">(sent as X-API-Key; kept only in this browser tab)</span></label>
+        <div class="settings-row">
+          <input id="api-key" type="password" autocomplete="off" spellcheck="false"
+                 placeholder="Optional when the server has no API_KEY configured">
+          <button id="clear-key" class="btn btn-ghost" type="button">Forget</button>
+        </div>
+        <p id="auth-hint" class="hint" hidden>This server requires an API key for extraction requests.</p>
+      </div>
+
+      <label class="sr-only" for="narrative">Complaint narrative</label>
+      <textarea id="narrative" name="narrative" rows="13" maxlength="20000" required
+                placeholder="Paste the complaint text here…"></textarea>
+
+      <div class="toolbar">
+        <button id="extract-btn" class="btn btn-primary" type="button">Extract fields</button>
+        <button id="sample-btn" class="btn btn-ghost" type="button">Load sample</button>
+        <button id="clear-btn" class="btn btn-ghost" type="button">Clear</button>
+        <label class="btn btn-ghost file-btn">Open .txt
+          <input id="file-input" type="file" accept=".txt,text/plain" hidden>
+        </label>
+      </div>
+
+      <div id="error" class="alert" role="alert" hidden></div>
+
+      <p class="privacy-note">The narrative is sent only to the service that serves this page.
+        Avoid pasting real personal information such as account numbers or SSNs.</p>
+    </section>
+
+    <section class="panel result-panel" aria-labelledby="result-title">
+      <div class="panel-head">
+        <h2 id="result-title">Extraction</h2>
+        <div id="meta" class="meta" hidden>
+          <span id="valid-badge" class="pill"></span>
+          <span id="latency" class="pill pill-muted"></span>
+        </div>
+      </div>
+
+      <div id="empty-state" class="empty-state">
+        <p>No result yet.</p>
+        <p class="hint">Submit a narrative to see the six validated fields, raw JSON and request ID.</p>
+      </div>
+
+      <div id="result" hidden>
+        <dl id="fields" class="fields"></dl>
+
+        <div id="notes-wrap" class="notes" hidden>
+          <h3>Notes</h3>
+          <ul id="notes"></ul>
+        </div>
+
+        <div class="raw-head">
+          <h3>Raw JSON</h3>
+          <div class="raw-actions">
+            <button id="copy-btn" class="btn btn-ghost btn-small" type="button">Copy JSON</button>
+            <button id="download-btn" class="btn btn-ghost btn-small" type="button">Download JSON</button>
+          </div>
+        </div>
+        <pre id="raw-json" tabindex="0"></pre>
+        <p class="hint" id="request-id-line"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>Output is model-generated and may contain errors. Check fields against the narrative before relying on them.</p>
+  </footer>
+</body>
+</html>

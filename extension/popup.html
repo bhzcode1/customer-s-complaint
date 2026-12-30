@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Complaint Extractor</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img src="icons/icon32.png" alt="" width="28" height="28">
+      <div>
+        <h1>Complaint Extractor</h1>
+        <p id="backend-label" class="sub">http://localhost:8000</p>
+      </div>
+    </div>
+    <button id="settings-toggle" class="icon-btn" type="button" aria-label="Server settings"
+            aria-expanded="false" aria-controls="settings-panel" title="Server settings">⚙</button>
+  </header>
+
+  <section id="settings-panel" class="settings" hidden>
+    <label for="backend-url">Service URL</label>
+    <input id="backend-url" type="url" inputmode="url" spellcheck="false"
+           placeholder="http://localhost:8000">
+
+    <label for="api-key">API key</label>
+    <input id="api-key" type="password" autocomplete="off" spellcheck="false"
+           placeholder="Optional when the server has no API_KEY">
+
+    <div class="settings-actions">
+      <button id="save-settings" class="btn btn-primary btn-small" type="button">Save</button>
+      <button id="forget-key" class="btn btn-ghost btn-small" type="button">Forget key</button>
+    </div>
+    <p class="hint">The key is stored only in this browser profile (chrome.storage.local) and sent as
+      the X-API-Key header to the service above. Custom hosts need a one-time permission prompt.</p>
+  </section>
+
+  <main class="main">
+    <label class="sr-only" for="narrative">Complaint narrative</label>
+    <textarea id="narrative" rows="7" maxlength="20000" placeholder="Paste the complaint text here…"></textarea>
+
+    <div class="row">
+      <span id="char-count" class="hint">0 / 20,000</span>
+      <div class="row-actions">
+        <button id="sample-btn" class="btn btn-ghost btn-small" type="button">Sample</button>
+        <button id="clear-btn" class="btn btn-ghost btn-small" type="button">Clear</button>
+        <button id="extract-btn" class="btn btn-primary btn-small" type="button">Extract</button>
+      </div>
+    </div>
+
+    <div id="error" class="alert" role="alert" hidden></div>
+
+    <section id="result" hidden aria-live="polite">
+      <div class="result-head">
+        <span id="valid-badge" class="pill"></span>
+        <span id="latency" class="pill pill-muted"></span>
+      </div>
+      <dl id="fields" class="fields"></dl>
+      <div id="notes-wrap" class="notes" hidden>
+        <ul id="notes"></ul>
+      </div>
+      <details class="raw">
+        <summary>Raw JSON</summary>
+        <pre id="raw-json" tabindex="0"></pre>
+      </details>
+      <div class="result-foot">
+        <span id="request-id" class="hint"></span>
+        <button id="copy-btn" class="btn btn-ghost btn-small" type="button">Copy JSON</button>
+      </div>
+    </section>
+
+    <p class="privacy">The narrative goes only to the configured service. Avoid real account numbers or SSNs.</p>
+  </main>
+
+  <footer class="footer">
+    <span>Model output may contain errors.</span>
+    <button id="open-web" class="link-btn" type="button">Open web UI</button>
+  </footer>
+</body>
+</html>
