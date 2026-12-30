@@ -87,7 +87,7 @@ cp .env.example .env
 mkdir -p data/logs
 docker compose up --build -d
 curl -s http://127.0.0.1:8000/ready
-make smoke API_KEY="$API_KEY"     # 45 end-to-end HTTP checks (or pass --api-key to scripts/smoke_test.py)
+make smoke API_KEY="$API_KEY"     # 44 end-to-end HTTP checks (45 with --expect-docs-disabled)
 ```
 
 `docker compose` maps the host directory `MODEL_PATH` read-only onto the container path
