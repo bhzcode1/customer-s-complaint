@@ -9,7 +9,7 @@ pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from serve.app import create_app  # noqa: E402
+from serve.app import _int_env, create_app  # noqa: E402
 
 GOOD = {"product_group": "credit_card", "issue": "fees_interest", "company": "Citi",
         "amount_in_dispute": 35.0, "contacted_company_first": True, "requested_resolution": "refund"}
@@ -50,7 +50,9 @@ def test_extract_logs_request(tmp_path):
 
 
 def test_ready_is_false_until_configured_model_is_loaded(tmp_path, monkeypatch):
-    monkeypatch.setenv("MODEL_DIR", str(tmp_path / "model"))
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    monkeypatch.setenv("MODEL_DIR", str(model_dir))
     client = TestClient(create_app(log_path=tmp_path / "req.jsonl"))
 
     response = client.get("/ready")
@@ -65,14 +67,74 @@ def test_failed_model_load_stays_not_ready(tmp_path, monkeypatch):
             raise RuntimeError("model could not be loaded")
 
     monkeypatch.setitem(sys.modules, "predict", types.SimpleNamespace(Student=FailingStudent))
-    monkeypatch.setenv("MODEL_DIR", str(tmp_path / "model"))
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    monkeypatch.setenv("MODEL_DIR", str(model_dir))
     client = TestClient(create_app(log_path=tmp_path / "req.jsonl"), raise_server_exceptions=False)
 
     response = client.post("/extract", json={"narrative": "load failure"})
 
-    assert response.status_code == 500
+    assert response.status_code == 503
+    assert response.json()["detail"] == "model could not be loaded"
     assert client.get("/ready").status_code == 503
     assert client.get("/ready").json() == {"status": "not_ready", "loaded": False}
+
+
+def test_unconfigured_model_returns_service_unavailable(tmp_path, monkeypatch):
+    monkeypatch.delenv("MODEL_DIR", raising=False)
+    client = TestClient(create_app(log_path=tmp_path / "req.jsonl"))
+
+    response = client.post("/extract", json={"narrative": "no model configured"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "model is not configured"
+    assert response.headers["X-Request-ID"]
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        ({"max_input_chars": 0}, "MAX_INPUT_CHARS"),
+        ({"max_input_chars": 20_001}, "MAX_INPUT_CHARS"),
+        ({"rate_limit_per_min": -1}, "RATE_LIMIT_PER_MIN"),
+        ({"api_key": " "}, "API_KEY"),
+    ],
+)
+def test_invalid_app_configuration_fails_clearly(tmp_path, config, message):
+    with pytest.raises(ValueError, match=message):
+        create_app(log_path=tmp_path / "req.jsonl", **config)
+
+
+@pytest.mark.parametrize("raw", ["many", "-1"])
+def test_invalid_integer_environment_setting_has_clear_error(monkeypatch, raw):
+    monkeypatch.setenv("RATE_LIMIT_PER_MIN", raw)
+
+    with pytest.raises(ValueError, match="RATE_LIMIT_PER_MIN"):
+        _int_env("RATE_LIMIT_PER_MIN", 60, 0)
+
+
+def test_invalid_int8_setting_fails_clearly(tmp_path, monkeypatch):
+    monkeypatch.setenv("INT8", "true")
+
+    with pytest.raises(ValueError, match="INT8 must be 0 or 1"):
+        create_app(log_path=tmp_path / "req.jsonl")
+
+
+def test_configured_model_dir_must_exist(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODEL_DIR", str(tmp_path / "missing-model"))
+
+    with pytest.raises(ValueError, match="MODEL_DIR must point to an existing directory"):
+        create_app(log_path=tmp_path / "req.jsonl")
+
+
+def test_request_ids_are_attached_to_http_errors(tmp_path):
+    client = TestClient(create_app(Fake([GOOD]), tmp_path / "req.jsonl", api_key="top-secret"))
+
+    unauthorised = client.post("/extract", json={"narrative": "x"})
+    invalid = client.post("/extract", json={"narrative": " "}, headers={"X-API-Key": "top-secret"})
+
+    assert unauthorised.status_code == 401 and unauthorised.headers["X-Request-ID"]
+    assert invalid.status_code == 422 and invalid.headers["X-Request-ID"]
 
 
 def test_invalid_output_retried_once_then_null(tmp_path):
@@ -118,10 +180,11 @@ def test_rate_limiter_returns_429(tmp_path):
     assert r.status_code == 429 and "Retry-After" in r.headers
 
 
-def test_unhandled_error_returns_safe_json(tmp_path):
+def test_unhandled_error_returns_safe_json_and_logs_request_id(tmp_path, caplog):
     client = TestClient(create_app(Crashing(), tmp_path / "l.jsonl"), raise_server_exceptions=False)
     r = client.post("/extract", json={"narrative": "boom"})
     assert r.status_code == 500
     body = r.json()
     assert body["error"] == "internal server error" and body["request_id"]
     assert "secret internal stack detail" not in r.text
+    assert body["request_id"] in caplog.text

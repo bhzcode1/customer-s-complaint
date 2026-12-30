@@ -6,6 +6,8 @@ a constrained-output format; validate() is the independent check run on every an
 (a server can ignore the format, and the student model in later phases has no such guard).
 """
 
+import math
+
 PRODUCT_GROUPS = [
     "credit_reporting", "debt_collection", "bank_account", "mortgage", "credit_card",
     "money_transfer", "student_loan", "vehicle_loan", "personal_loan", "other",
@@ -84,7 +86,7 @@ def validate(label):
             errors.append(f"bad {field}: {label[field]!r}")
 
     def is_num(v):
-        return isinstance(v, (int, float)) and not isinstance(v, bool)
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
     bad("product_group", lambda v: isinstance(v, str) and v in PRODUCT_GROUPS)
     bad("issue", lambda v: isinstance(v, str) and v in ISSUES)
     bad("amount_in_dispute", lambda v: v is None or (is_num(v) and v >= 0))
