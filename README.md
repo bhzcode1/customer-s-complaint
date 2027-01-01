@@ -604,3 +604,12 @@ uv run --group ml python monitor/drift.py --log data/logs/requests_qwen7b_05b.js
 - [MODEL_CARD.md](MODEL_CARD.md) — model details and evaluation caveats.
 - [NOTES.md](NOTES.md) — design decisions, pipeline phases and research notes.
 - [reports/drift.md](reports/drift.md) — drift analysis on 2026 replay traffic.
+
+## Licence
+
+Copyright 2026-2027 bhzcode1. The code is released under the [Apache License 2.0](LICENSE).
+
+The model is under the same licence. It is a fine-tuned version of
+[Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct), Copyright 2024 Alibaba Cloud
+(see [docs/model/LICENSE](docs/model/LICENSE)). The complaint data comes from the public CFPB Consumer
+Complaint Database.
