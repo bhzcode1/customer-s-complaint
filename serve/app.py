@@ -25,6 +25,8 @@ Production controls (all stdlib + FastAPI, no extra dependencies):
 - Thread-safe append-only JSONL request log for drift monitoring (REQUEST_LOG), size-rotated
   (LOG_MAX_BYTES=50000000, 0 disables). The raw narrative is never written to the log.
 - Eager model load on startup when MODEL_DIR is set (EAGER_LOAD=0 restores lazy loading).
+- LOCAL_MODE=1 (set by the local installer, never by Docker) marks a personal install: only requests
+  addressed to localhost are answered, so other websites cannot reach it through DNS rebinding.
 - DEMO_MODE=1 swaps in the deterministic rule-based extractor so the UI works without a model.
 
 Run:  MODEL_DIR=models/qwen7b_student_05b_balanced/merged uv run --group ml uvicorn serve.app:app --port 8000
@@ -53,6 +55,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -464,6 +467,7 @@ def create_app(
     queue_timeout_seconds: float | None = None,
     trust_request_id_header: bool | None = None,
     max_queue: int | None = None,
+    local_mode: bool | None = None,
 ):
     """extractor: object with .extract(text) -> (label, notes, raw, seconds) and .name.
     Loaded from MODEL_DIR on first use when not given (tests pass a fake)."""
@@ -487,6 +491,7 @@ def create_app(
         if log_max_bytes is None else _validate_integer("LOG_MAX_BYTES", log_max_bytes, 0)
     demo = _bool_env("DEMO_MODE", False) if demo_mode is None else bool(demo_mode)
     eager = _bool_env("EAGER_LOAD", True) if eager_load is None else bool(eager_load)
+    local = _bool_env("LOCAL_MODE", False) if local_mode is None else bool(local_mode)
     docs = _bool_env("DOCS_ENABLED", False) if docs_enabled is None else bool(docs_enabled)
     queue_timeout = (
         _float_env("QUEUE_TIMEOUT_SECONDS", DEFAULT_QUEUE_TIMEOUT_SECONDS, 0.0)
@@ -590,6 +595,8 @@ def create_app(
             expose_headers=["X-Request-ID", "Retry-After"],
             max_age=600,
         )
+    if local:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"], www_redirect=False)
     app.add_middleware(
         HardeningMiddleware,
         max_body_bytes=body_cap,
@@ -618,6 +625,11 @@ def create_app(
                 detail="rate limit exceeded",
                 headers={"Retry-After": str(retry_after)},
             )
+
+    def runs_locally(request: FastAPIRequest) -> bool:
+        """True only for a local install answering a browser on the same computer."""
+        forwarded = any(h in request.headers for h in ("forwarded", "x-forwarded-for", "x-forwarded-host"))
+        return local and not forwarded and request.client is not None and request.client.host == "127.0.0.1"
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: FastAPIRequest, exc: RequestValidationError):
@@ -669,7 +681,7 @@ def create_app(
         return JSONResponse(status_code=503, content={"status": "not_ready", "loaded": False})
 
     @app.get("/api/v1/schema")
-    async def schema_info():
+    async def schema_info(request: FastAPIRequest):
         ex = state["extractor"]
         return {
             "version": APP_VERSION,
@@ -684,6 +696,8 @@ def create_app(
             "max_body_bytes": body_cap,
             "api_key_required": bool(configured_key),
             "model": ex.name if ex else None,
+            "demo_mode": demo,
+            "runs_locally": runs_locally(request),
         }
 
     def run_extract(

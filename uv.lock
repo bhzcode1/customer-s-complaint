@@ -94,6 +94,10 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+demo = [
+    { name = "fastapi" },
+    { name = "uvicorn" },
+]
 dev = [
     { name = "pytest" },
 ]
@@ -116,6 +120,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+demo = [
+    { name = "fastapi", specifier = ">=0.165.0" },
+    { name = "uvicorn", specifier = ">=0.54.0" },
+]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]
 ml = [
     { name = "accelerate", specifier = ">=1.16.0" },

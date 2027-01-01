@@ -86,6 +86,32 @@ body {
   flex-wrap: wrap;
 }
 
+.banners {
+  width: min(1180px, 100% - 32px);
+  margin: 0 auto;
+}
+
+.banner {
+  margin: 0 0 10px;
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+}
+
+.banner[hidden] {
+  display: none;
+}
+
+.banner-local {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.banner-demo {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
 .layout {
   width: min(1180px, 100% - 32px);
   margin: 8px auto 0;

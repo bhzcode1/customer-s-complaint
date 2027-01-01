@@ -10,7 +10,7 @@
 | Teacher | `qwen2.5-coder:7b` (Ollama, prompt v2, temperature 0), labels re-mapped through `label/schema.py` |
 | Training data | 1,250 CFPB complaints received Jul–Dec 2025 (original 500 sorted by `complaint_id` + 750 new rows, 75 per product group); product from the CFPB. `requested_resolution` targets were distilled from deterministic explicit-request rules (`eval/rules.py`) |
 | Training cost | ~13–40 min on Apple Silicon MPS (bf16, no gradient checkpointing), 1 epoch, seed 0 (shared laptop; measured 12.4 min when idle) |
-| Size / speed | ~1.9 GB merged bf16 safetensors; ~1.0 s per complaint at batch size 1 on MPS (service runs it on CPU in Docker; expect several seconds per complaint) |
+| Size / speed | ~1.0 GB merged bf16 safetensors (published copy; the original float32 merge is ~2.0 GB and gives identical answers on 40 excerpts); ~1.0 s per complaint at batch size 1 on MPS (service runs it on CPU in Docker; expect several seconds per complaint) |
 | Status | **Assistive extractor.** Better than the original pilot, but still not accurate enough to make decisions without human review |
 
 ## Intended use

@@ -48,6 +48,53 @@ jobs:
       - name: Run pytest
         run: uv run pytest -v
 
+  # The local installer, on a machine without uv, in demo mode (no model download).
+  local-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, launcher: ./resolvly }
+          - { os: macos-latest, launcher: ./resolvly }
+          - { os: windows-latest, launcher: '.\resolvly.cmd' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install twice (the second run must be harmless)
+        shell: pwsh
+        run: |
+          Set-Content .env "API_KEY=keep-me"
+          foreach ($i in 1, 2) {
+            ${{ matrix.launcher }} install --demo --yes --no-start
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ((Get-Content .env) -ne "API_KEY=keep-me") { throw ".env was changed" }
+          "$HOME/.local/bin" >> $env:GITHUB_PATH
+
+      - name: Installer tests
+        run: uv run --no-project --python 3.11 --with pytest pytest -v tests/test_local_install.py
+
+      - name: Start, smoke test, start again, uninstall
+        shell: bash
+        run: |
+          set -euo pipefail
+          app() { if [ "$RUNNER_OS" = Windows ]; then cmd //c "resolvly.cmd $*"; else ./resolvly "$@"; fi; }
+          app start --no-browser > start.log 2>&1 &
+          trap 'cat start.log .local/logs/server.log 2>/dev/null || true' EXIT
+          uv run --no-project --python 3.11 python scripts/smoke_test.py \
+            --base-url http://127.0.0.1:8000 --wait 120 --expect-docs-disabled
+          app start --no-browser | grep "already running"
+          if app uninstall < /dev/null; then echo "uninstall ran while the app was running"; exit 1; fi
+          if [ "$RUNNER_OS" = Windows ]; then taskkill //F //T //IM python.exe; else pkill -TERM -f "local_app.py start"; fi
+          sleep 5
+          app uninstall < /dev/null
+          test -d .local
+          echo y | app uninstall
+          test ! -e .local
+          test -f .env
+
   docker:
     runs-on: ubuntu-latest
     needs: lint-and-test

@@ -14,6 +14,11 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
 ]
+# Keyword-rule demo mode of the local installer: the web service without PyTorch.
+demo = [
+    "fastapi>=0.165.0",
+    "uvicorn>=0.54.0",
+]
 ml = [
     "accelerate>=1.16.0",
     "fastapi>=0.165.0",

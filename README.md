@@ -4,6 +4,74 @@ Turn free-text US consumer financial complaints into six validated JSON fields, 
 
 [![CI](https://github.com/bhzcode1/resolvly/actions/workflows/ci.yml/badge.svg)](https://github.com/bhzcode1/resolvly/actions/workflows/ci.yml)
 
+## Install locally
+
+Resolvly runs the real model on your own computer. Nothing you paste is sent over the internet, and there
+is no account or API key.
+
+**macOS and Linux** (in Terminal)
+
+```bash
+git clone https://github.com/bhzcode1/resolvly.git
+cd resolvly
+./resolvly install
+```
+
+**Windows** (in PowerShell)
+
+```powershell
+git clone https://github.com/bhzcode1/resolvly.git
+cd resolvly
+.\resolvly.cmd install
+```
+
+No git? Choose **Code > Download ZIP** on GitHub, unzip it, and run the last command in that folder.
+
+The installer checks your computer, asks before installing [uv](https://docs.astral.sh/uv/) (which manages
+Python), downloads the packages and the model (1.0 GB), and opens <http://127.0.0.1:8000/>. Keep its window
+open while you use the app, and press **Ctrl+C** to stop.
+
+| Later | macOS and Linux | Windows |
+|---|---|---|
+| Start | `./resolvly start` | `.\resolvly.cmd start` |
+| Update (git copies only) | `./resolvly update` | `.\resolvly.cmd update` |
+| Uninstall (asks before deleting) | `./resolvly uninstall` | `.\resolvly.cmd uninstall` |
+
+### Requirements
+
+| | Real model | Demo mode |
+|---|---|---|
+| macOS | Apple silicon, macOS 14 or later | any recent Mac |
+| Windows | 64-bit, Intel or AMD | 64-bit |
+| Linux | 64-bit Intel, AMD or ARM, glibc 2.28 or later | 64-bit |
+| Memory | 4 GB minimum, 8 GB recommended | 1 GB |
+| Free disk space | about 4.5 GB | about 1 GB |
+
+**Demo mode** skips the model download: `./resolvly install --demo`. Its answers come from **simple keyword
+rules, not the trained model**, and the page says so. Switch later with `./resolvly install --model`.
+
+Linux installs CPU-only PyTorch. With an NVIDIA GPU, add `--cuda` to download the multi-GB CUDA packages.
+
+### Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `port 8000 is already used` | Close the other program, or run `./resolvly start --port 8001`. |
+| The download stopped | Run `./resolvly install` again. It continues where it stopped. |
+| `failed its SHA-256 check` | The bad file was deleted. Try again, on another network if it repeats. |
+| `not enough disk space` or memory | Free some space, or use `--demo`. |
+| `another download ... is already running` | Another installer window is open. Let it finish. |
+| The service stopped or will not start | Read `.local/logs/server.log`. |
+| `permission denied: ./resolvly` (ZIP copies) | Run `sh resolvly install`. |
+
+Everything is stored inside the project folder: `.local/` holds the packages, settings and a request log (the
+answers, never the complaint text), and `models/` holds the model. An existing `.env` is never read or changed.
+To download only the model, run `make download-model` or `python3 scripts/download_model.py`.
+
+---
+
+## What it returns
+
 ```json
 {
   "product_group": "credit_card",
@@ -34,7 +102,10 @@ The service ships with three clients backed by the same validated API:
 
 ---
 
-## Quick start (Docker)
+## Run with Docker
+
+For servers, or if you prefer containers. To use the real model, run `make download-model` first and set
+`MODEL_PATH=./models/resolvly-complaint-0.5b` in `.env`.
 
 **Prerequisites:** Docker Engine / Docker Desktop with Compose v2.
 
@@ -57,7 +128,7 @@ DEMO_MODE=1
 
 # B. Use the real fine-tuned model:
 DEMO_MODE=0
-MODEL_PATH=./models/qwen7b_student_05b_balanced/merged
+MODEL_PATH=./models/resolvly-complaint-0.5b
 ```
 
 Start the service:
@@ -189,6 +260,7 @@ All settings are read from environment variables (`.env` is loaded by Compose an
 | `MODEL_DIR` | unset | Container path to the merged model directory (Compose sets `/models/merged`). Required unless `DEMO_MODE=1`. |
 | `MODEL_PATH` | `./models/qwen7b_student_05b_balanced/merged` | Compose-only host path bind-mounted read-only to `/models/merged`. |
 | `DEMO_MODE` | `0` | `1` serves the deterministic rule-based extractor (no model; demo only, not the fine-tuned model). |
+| `LOCAL_MODE` | `0` | Set by the local installer. Answers only requests addressed to localhost and shows the "Runs on your computer" note. Leave `0` for Docker and hosted use. |
 | `INT8` | `0` | Dynamic int8 quantisation for the local model (0 = fp32; int8 broke the 135M pilot). |
 | `EAGER_LOAD` | `1` | Load the model during startup so `/ready` is accurate immediately. |
 | `MAX_INPUT_CHARS` | `20000` | Maximum narrative length (1–20000). |
@@ -234,7 +306,8 @@ eval/         evaluation harness, baselines, benchmarks, error analysis
 web/          bundled CSP-safe web UI (no build step, no CDN)
 extension/    Manifest V3 browser extension
 data/         data checks/prep scripts, gold set, runtime logs (git-ignored)
-scripts/      deployment smoke test
+resolvly      local launcher (resolvly.cmd on Windows): install, start, update, uninstall
+scripts/      local installer, model download, smoke test
 tests/        unit, edge-case, production and deployment-config tests
 docs/         production review guide and architecture diagram
 Dockerfile    CPU-only, non-root, healthchecked image
@@ -447,7 +520,7 @@ Requirements: Python 3.11, [uv](https://docs.astral.sh/uv/). On Windows set `PYT
 
 ```bash
 uv sync --group dev --group ml      # dev + ML/runtime dependencies
-uv run pytest                       # 122 tests, no model or download needed
+uv run pytest                       # 154 tests, no model or download needed
 uvx ruff check label train serve monitor eval tests scripts
 ```
 
@@ -518,10 +591,11 @@ uv run --group ml python monitor/drift.py --log data/logs/requests_qwen7b_05b.js
 
 ## Testing and CI
 
-- **122 tests** covering serving, production hardening, adversarial edge cases and deployment-config wiring (`tests/`).
+- **154 tests** covering serving, the local installer, production hardening, adversarial edge cases and deployment-config wiring (`tests/`).
 - **CI** (`.github/workflows/ci.yml`) on push/PR to `main`:
   1. `lint-and-test`: install locked deps, `ruff`, validate extension manifest and web assets, run `pytest -v`.
-  2. `docker`: validate `compose.yaml`, build the image, run `scripts/smoke_test.py` against the container with auth and docs disabled.
+  2. `local-install`: run the installer in demo mode on macOS, Linux and Windows.
+  3. `docker`: validate `compose.yaml`, build the image, run `scripts/smoke_test.py` against the container with auth and docs disabled.
 
 ## Documentation
 

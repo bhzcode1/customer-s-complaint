@@ -101,6 +101,38 @@ def test_web_ui_js_only_references_existing_element_ids():
     assert referenced <= declared, sorted(referenced - declared)
 
 
+def local_client(tmp_path, *, client=("127.0.0.1", 5000), base_url="http://127.0.0.1:8000", **kwargs):
+    app = create_app(Fake([GOOD]), tmp_path / "l.jsonl", **kwargs)
+    return TestClient(app, base_url=base_url, client=client)
+
+
+def test_runs_locally_is_reported_only_when_true(tmp_path):
+    def reported(client, **headers):
+        return client.get("/api/v1/schema", headers=headers).json()["runs_locally"]
+
+    assert reported(local_client(tmp_path, local_mode=True)) is True
+    assert reported(local_client(tmp_path, local_mode=True, base_url="http://localhost:8000")) is True
+    assert reported(local_client(tmp_path)) is False  # hosted or Docker
+    assert reported(local_client(tmp_path, local_mode=True, client=("192.168.1.9", 5000))) is False
+    assert reported(local_client(tmp_path, local_mode=True), **{"X-Forwarded-For": "203.0.113.5"}) is False
+
+
+def test_local_mode_rejects_other_host_names(tmp_path):
+    """A hostile site pointing its own domain at 127.0.0.1 must not reach the keyless API."""
+    hostile = local_client(tmp_path, local_mode=True, base_url="http://evil.example:8000")
+    response = hostile.post("/extract", json={"narrative": "x"})
+    assert response.status_code == 400 and response.headers["x-frame-options"] == "DENY"
+    assert local_client(tmp_path, base_url="http://app.example").get("/health").status_code == 200
+
+
+def test_local_and_demo_notes_start_hidden_and_follow_the_server():
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    for note in ("local-note", "demo-note"):
+        assert re.search(rf'<p id="{note}"[^>]*\shidden>', html), note
+    assert "schema.runs_locally === true" in js and "schema.demo_mode !== true" in js
+
+
 # --------------------------------------------------------------------------- API surface
 
 

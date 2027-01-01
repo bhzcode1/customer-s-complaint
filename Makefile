@@ -1,7 +1,12 @@
-.PHONY: install test lint run run-demo smoke docker-build docker-up docker-down docker-config eval-json drift clean
+.PHONY: install download-model test lint run run-demo smoke docker-build docker-up docker-down docker-config eval-json drift clean
 
 install:
 	uv sync --group dev --group ml
+
+# Download the fine-tuned model from its pinned release (resumes; skips files that are already valid).
+# Without make: python3 scripts/download_model.py
+download-model:
+	uv run --no-project --python 3.11 python scripts/download_model.py
 
 test:
 	uv run pytest -q

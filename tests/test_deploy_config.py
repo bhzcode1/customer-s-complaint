@@ -82,7 +82,9 @@ def test_compose_is_locked_down_and_wired():
 
 def test_compose_forwards_every_app_setting():
     env_names = set(re.findall(r'(?:os\.environ\.get|_int_env|_float_env|_bool_env)\(\s*"([A-Z0-9_]+)"', APP))
-    for name in sorted(env_names):
+    # A container is not a personal install: LOCAL_MODE must stay off there.
+    assert "LOCAL_MODE" in env_names and "LOCAL_MODE" not in COMPOSE and "LOCAL_MODE" not in DOCKERFILE
+    for name in sorted(env_names - {"LOCAL_MODE"}):
         assert re.search(rf"^\s*{name}:", COMPOSE, re.M), f"compose.yaml ignores {name}"
 
 

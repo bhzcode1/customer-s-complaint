@@ -46,6 +46,8 @@ const els = {
   copyBtn: document.getElementById("copy-btn"),
   downloadBtn: document.getElementById("download-btn"),
   requestIdLine: document.getElementById("request-id-line"),
+  localNote: document.getElementById("local-note"),
+  demoNote: document.getElementById("demo-note"),
 };
 
 const state = {
@@ -300,7 +302,7 @@ async function refreshServiceStatus() {
   try {
     const response = await fetch("/ready", { cache: "no-store" });
     if (response.ok) {
-      setStatus("pill-ok", "Model ready");
+      setStatus("pill-ok", "Service ready");
     } else if (response.status === 503) {
       setStatus("pill-warn", "Model not loaded");
     } else {
@@ -321,6 +323,10 @@ async function loadSchemaInfo() {
       els.narrative.maxLength = state.maxChars;
       updateCharCount();
     }
+    // Both the server and the address bar must agree before claiming anything about locality.
+    const localAddress = ["127.0.0.1", "localhost"].includes(globalThis.location.hostname);
+    els.localNote.hidden = !(schema.runs_locally === true && localAddress);
+    els.demoNote.hidden = schema.demo_mode !== true;
     if (schema.api_key_required) {
       els.authHint.hidden = false;
       setSettingsOpen(true);
