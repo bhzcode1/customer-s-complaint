@@ -10,11 +10,15 @@ services:
       MODEL_DIR: /models/merged
       REQUEST_LOG: /data/logs/requests.jsonl
       API_KEY: ${API_KEY:?Set API_KEY in .env before starting}
+      # No value on purpose: passed through only when set in .env or the shell (the app rejects
+      # a blank API_KEYS). Takes precedence over API_KEY.
+      API_KEYS:
       DEMO_MODE: ${DEMO_MODE:-0}
       RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-60}
       MAX_INPUT_CHARS: ${MAX_INPUT_CHARS:-20000}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-262144}
       QUEUE_TIMEOUT_SECONDS: ${QUEUE_TIMEOUT_SECONDS:-30}
+      MAX_QUEUE: ${MAX_QUEUE:-8}
       TRUST_REQUEST_ID_HEADER: ${TRUST_REQUEST_ID_HEADER:-0}
       LOG_MAX_BYTES: ${LOG_MAX_BYTES:-50000000}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
