@@ -18,6 +18,8 @@ echo uv was not installed, so Resolvly cannot continue. 1>&2
 exit /b 1
 
 :install_uv
+rem Started from PowerShell 7, this variable would make Windows PowerShell load incompatible modules.
+set "PSModulePath="
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; irm https://astral.sh/uv/%UV_VERSION%/install.ps1 | iex"
 if errorlevel 1 (
   echo Error: could not install uv. Check your internet connection and try again. 1>&2

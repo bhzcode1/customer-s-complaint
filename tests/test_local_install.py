@@ -415,6 +415,8 @@ def test_launchers_are_consistent_and_keep_their_line_endings():
     windows = (ROOT / "resolvly.cmd").read_bytes()
     assert posix.startswith(b"#!/bin/sh\n") and b"\r" not in posix
     assert windows.count(b"\r\n") == windows.count(b"\n")
+    # Without this, installing uv fails when the launcher is started from PowerShell 7.
+    assert windows.index(b'set "PSModulePath="') < windows.index(b"powershell -NoProfile")
     versions = {re.search(rb'UV_VERSION=([\d.]+)', text)[1] for text in (posix, windows)}
     dockerfile = (ROOT / "Dockerfile").read_bytes()
     assert versions == {re.search(rb"astral-sh/uv:([\d.]+)", dockerfile)[1]}
