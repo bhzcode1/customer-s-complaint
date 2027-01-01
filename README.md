@@ -174,7 +174,7 @@ Errors return JSON; every response includes `X-Request-ID`.
 | `422` | Request schema error; response is `{"detail": [{"loc","msg","type"}], "request_id": ...}` and never echoes the submitted text |
 | `429` | Rate limit exceeded (`Retry-After`) |
 | `500` | Unexpected server error; `{"error": "internal server error", "request_id": ...}` |
-| `503` | Model unavailable or busy past `QUEUE_TIMEOUT_SECONDS` (`Retry-After: 1`) |
+| `503` | Model unavailable or queue full (`MAX_QUEUE`), or busy past `QUEUE_TIMEOUT_SECONDS` (`Retry-After: 1`) |
 
 ---
 
@@ -185,7 +185,7 @@ All settings are read from environment variables (`.env` is loaded by Compose an
 | Variable | Default | Description |
 |---|---|---|
 | `API_KEY` | unset | Single client API key. **Required by `compose.yaml`**; leave unset only for local loopback use. |
-| `API_KEYS` | unset | Comma-separated keys for zero-downtime rotation; takes precedence over `API_KEY` when set. |
+| `API_KEYS` | unset | Comma-separated keys for zero-downtime rotation; takes precedence over `API_KEY` when set. Compose still requires `API_KEY`. |
 | `MODEL_DIR` | unset | Container path to the merged model directory (Compose sets `/models/merged`). Required unless `DEMO_MODE=1`. |
 | `MODEL_PATH` | `./models/qwen7b_student_05b_balanced/merged` | Compose-only host path bind-mounted read-only to `/models/merged`. |
 | `DEMO_MODE` | `0` | `1` serves the deterministic rule-based extractor (no model; demo only, not the fine-tuned model). |
@@ -195,6 +195,7 @@ All settings are read from environment variables (`.env` is loaded by Compose an
 | `MAX_BODY_BYTES` | `262144` | Maximum raw request body size (64 B–10 MB). |
 | `RATE_LIMIT_PER_MIN` | `60` | Per-client requests per minute (`0` disables; in-memory, per process). |
 | `QUEUE_TIMEOUT_SECONDS` | `30` | Max seconds to wait for the single inference worker before `503` (`0` = wait forever). |
+| `MAX_QUEUE` | `8` | Requests allowed to wait for the worker (0–32); extra requests get an immediate `503`. |
 | `REQUEST_LOG` | `data/logs/requests.jsonl` | JSONL request log path (container default `/data/logs/requests.jsonl`). |
 | `LOG_MAX_BYTES` | `50000000` | Rotate the log to `.1` after this size (`0` disables rotation). |
 | `CORS_ORIGINS` | empty | Comma-separated explicit origins (e.g. `chrome-extension://<id>,https://app.example.com`). `*` is rejected. Same-origin UI needs none. |
@@ -213,8 +214,8 @@ Startup fails fast with a clear error if a setting is malformed (for example a b
 
 1. A client (web UI, extension, curl or your app) sends `POST /api/v1/extract` with JSON and `X-API-Key`.
 2. The ASGI hardening middleware assigns/propagates `X-Request-ID`, adds security headers, enforces `Content-Type` and the raw body-size cap (including chunked uploads), and applies the CORS policy.
-3. The handler applies the per-client rate limit (before auth so key guessing is capped), checks the API key in constant time, and validates the narrative (length, UTF-8, no control characters or lone surrogates, no extra fields).
-4. The request waits for the single inference worker (bounded by `QUEUE_TIMEOUT_SECONDS`) and calls the configured extractor:
+3. The handler checks the API key in constant time, applies the per-client rate limit (failed logins use a separate budget, so they cannot lock out valid keys), and validates the narrative (length, UTF-8, no control characters or lone surrogates, no extra fields).
+4. The request waits for the single inference worker (bounded by `MAX_QUEUE` and `QUEUE_TIMEOUT_SECONDS`) and calls the configured extractor:
    - `DEMO_MODE=1` → `serve/demo.py` (`RuleExtractor`, deterministic keyword baseline).
    - `DEMO_MODE=0` → `train/predict.py` loads the merged model from `MODEL_DIR`.
 5. Model output is validated by `label/schema.py` and round-tripped through JSON. Invalid or non-finite output becomes `label: null` with notes; notes are bounded UTF-8-safe strings.
@@ -446,7 +447,7 @@ Requirements: Python 3.11, [uv](https://docs.astral.sh/uv/). On Windows set `PYT
 
 ```bash
 uv sync --group dev --group ml      # dev + ML/runtime dependencies
-uv run pytest                       # 116 tests, no model or download needed
+uv run pytest                       # 122 tests, no model or download needed
 uvx ruff check label train serve monitor eval tests scripts
 ```
 
@@ -517,7 +518,7 @@ uv run --group ml python monitor/drift.py --log data/logs/requests_qwen7b_05b.js
 
 ## Testing and CI
 
-- **116 tests** covering serving, production hardening, adversarial edge cases and deployment-config wiring (`tests/`).
+- **122 tests** covering serving, production hardening, adversarial edge cases and deployment-config wiring (`tests/`).
 - **CI** (`.github/workflows/ci.yml`) on push/PR to `main`:
   1. `lint-and-test`: install locked deps, `ruff`, validate extension manifest and web assets, run `pytest -v`.
   2. `docker`: validate `compose.yaml`, build the image, run `scripts/smoke_test.py` against the container with auth and docs disabled.

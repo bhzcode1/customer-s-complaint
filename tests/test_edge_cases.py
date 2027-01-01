@@ -1,10 +1,11 @@
 """Edge-case and adversarial backend tests for the extraction service."""
 
+import inspect
 import json
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import pytest
@@ -299,13 +300,90 @@ def test_rate_limiter_is_thread_safe():
     assert limiter.allow("other-client")[0] is True
 
 
-def test_failed_auth_attempts_consume_rate_limit_budget(tmp_path):
+def test_failed_auth_is_limited_without_locking_out_valid_keys(tmp_path):
     client = make_client(tmp_path, api_key="secret", rate_limit_per_min=2)
-    assert client.post("/extract", json={"narrative": "x"}, headers={"X-API-Key": "wrong"}).status_code == 401
-    assert client.post("/extract", json={"narrative": "x"}, headers={"X-API-Key": "wrong"}).status_code == 401
-    limited = client.post("/extract", json={"narrative": "x"}, headers={"X-API-Key": "secret"})
-    assert limited.status_code == 429
-    assert "Retry-After" in limited.headers
+
+    def post(key):
+        return client.post("/extract", json={"narrative": "x"}, headers={"X-API-Key": key})
+
+    assert [post("wrong").status_code for _ in range(3)] == [401, 401, 429]
+    assert "Retry-After" in post("wrong").headers
+    # Same IP (e.g. everyone behind one proxy): the valid key keeps its full, separate budget.
+    assert [post("secret").status_code for _ in range(3)] == [200, 200, 429]
+
+
+class Blocking:
+    """Holds the model lock until released."""
+
+    name = "blocking"
+
+    def __init__(self):
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def extract(self, _text):
+        self.started.set()
+        self.release.wait(10)
+        return GOOD, [], "raw", 0.01
+
+
+def test_full_queue_rejects_immediately_and_recovers(tmp_path):
+    model = Blocking()
+    client = make_client(tmp_path, model, max_queue=1, queue_timeout_seconds=10)
+
+    def post(_i=0):
+        return client.post("/extract", json={"narrative": "x"})
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        try:
+            running = pool.submit(post)
+            assert model.started.wait(5)
+            others = [pool.submit(post) for _ in range(5)]
+            # One of the five waits; the other four must be rejected while the model is still busy.
+            rejected = []
+            for future in as_completed(others, timeout=5):
+                rejected.append(future.result())
+                if len(rejected) == 4:
+                    break
+            assert not model.release.is_set()
+            assert [r.status_code for r in rejected] == [503] * 4
+            assert all(r.headers["retry-after"] == "1" for r in rejected)
+        finally:
+            model.release.set()
+        assert running.result().status_code == 200
+        assert sorted(f.result().status_code for f in others) == [200] + [503] * 4
+    # Every slot was returned, including after rejections.
+    assert [post().status_code for _ in range(3)] == [200] * 3
+
+
+def test_queue_slot_is_released_when_the_model_crashes(tmp_path):
+    class Crashing:
+        name = "crashing"
+
+        def extract(self, _text):
+            raise RuntimeError("boom")
+
+    client = make_client(tmp_path, Crashing(), max_queue=0)
+    assert [client.post("/extract", json={"narrative": "x"}).status_code for _ in range(3)] == [500] * 3
+
+
+def test_probes_do_not_need_a_worker_thread(tmp_path):
+    """Sync endpoints run in a 40-thread pool that waiting requests can exhaust; probes must not."""
+    app = create_app(Fake(), log_path=tmp_path / "requests.jsonl")
+    endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
+    for path in ("/health", "/ready", "/api/v1/schema"):
+        assert inspect.iscoroutinefunction(endpoints[path]), path
+
+
+def test_max_queue_configuration_is_validated(tmp_path, monkeypatch):
+    for bad in ("-1", "33", "abc"):
+        monkeypatch.setenv("MAX_QUEUE", bad)
+        with pytest.raises(ValueError, match="MAX_QUEUE"):
+            create_app(Fake(), log_path=tmp_path / "req.jsonl")
+    monkeypatch.setenv("MAX_QUEUE", "0")
+    client = make_client(tmp_path)
+    assert client.get("/api/v1/schema").json()["max_queue"] == 0
+    assert client.post("/extract", json={"narrative": "x"}).status_code == 200
 
 
 # --------------------------------------------------------------------------- request ID / logging

@@ -76,6 +76,17 @@ def test_compose_is_locked_down_and_wired():
         assert needle in COMPOSE, needle
     # The host model directory must be mounted exactly where the container expects MODEL_DIR.
     assert "MODEL_DIR: /models/merged" in COMPOSE
+    # Key rotation: passed through only when set, because the app rejects a blank API_KEYS.
+    assert re.search(r"^\s*API_KEYS:\s*$", COMPOSE, re.M)
+
+
+def test_compose_forwards_every_app_setting():
+    env_names = set(re.findall(r'(?:os\.environ\.get|_int_env|_float_env|_bool_env)\(\s*"([A-Z0-9_]+)"', APP))
+    for name in sorted(env_names):
+        assert re.search(rf"^\s*{name}:", COMPOSE, re.M), f"compose.yaml ignores {name}"
+
+
+def test_compose_mounts_the_model_read_only():
     assert re.search(r"^\s*-\s*\$\{MODEL_PATH:-[^}]+\}:/models/merged:ro\s*$", COMPOSE, re.M)
 
 
@@ -85,7 +96,7 @@ def test_env_example_documents_every_setting_and_has_no_default_secret():
     )
     assert {
         "API_KEY", "API_KEYS", "CORS_ORIGINS", "DEMO_MODE", "DOCS_ENABLED", "EAGER_LOAD", "INT8",
-        "LOG_MAX_BYTES", "MAX_BODY_BYTES", "MAX_INPUT_CHARS", "MODEL_DIR", "QUEUE_TIMEOUT_SECONDS",
+        "LOG_MAX_BYTES", "MAX_BODY_BYTES", "MAX_INPUT_CHARS", "MAX_QUEUE", "MODEL_DIR", "QUEUE_TIMEOUT_SECONDS",
         "RATE_LIMIT_PER_MIN", "REQUEST_LOG", "TRUST_REQUEST_ID_HEADER",
     } <= env_names
     for name in sorted(env_names):

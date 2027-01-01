@@ -14,6 +14,8 @@ Production controls (all stdlib + FastAPI, no extra dependencies):
 - Request body size limit enforced even without/lied-about Content-Length (MAX_BODY_BYTES=262144).
 - API-key auth: API_KEY (single) or API_KEYS (comma-separated for rotation), constant-time compare.
 - Per-client sliding-window rate limiting (RATE_LIMIT_PER_MIN=60; 0 disables) with key eviction.
+  Failed logins have their own budget, so they cannot lock out valid keys on a shared IP.
+- Bounded inference queue (MAX_QUEUE=8 waiting requests); extra requests get an immediate 503.
 - Explicit CORS allow-list (CORS_ORIGINS, comma-separated; wildcard rejected; off by default).
 - Security headers on every response (nosniff, DENY framing, no-referrer, CSP, no-store).
 - Startup validation for numeric limits, API-key configuration, model paths and log paths.
@@ -67,6 +69,10 @@ MAX_REQUEST_CHARS = 20_000
 DEFAULT_MAX_BODY_BYTES = 262_144
 DEFAULT_LOG_MAX_BYTES = 50_000_000
 DEFAULT_QUEUE_TIMEOUT_SECONDS = 30.0
+DEFAULT_MAX_QUEUE = 8
+# Each waiting request holds one of Starlette's 40 worker threads; stay well below that so
+# static files and new requests always find a free thread.
+MAX_QUEUE_LIMIT = 32
 EXTRACT_PATHS = ("/extract", "/api/v1/extract")
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
 # Model notes are untrusted output: normalise to bounded, UTF-8-safe strings so they can
@@ -457,6 +463,7 @@ def create_app(
     docs_enabled: bool | None = None,
     queue_timeout_seconds: float | None = None,
     trust_request_id_header: bool | None = None,
+    max_queue: int | None = None,
 ):
     """extractor: object with .extract(text) -> (label, notes, raw, seconds) and .name.
     Loaded from MODEL_DIR on first use when not given (tests pass a fake)."""
@@ -486,6 +493,8 @@ def create_app(
         if queue_timeout_seconds is None
         else _validate_number("QUEUE_TIMEOUT_SECONDS", queue_timeout_seconds, 0.0)
     )
+    queue_cap = _int_env("MAX_QUEUE", DEFAULT_MAX_QUEUE, 0, MAX_QUEUE_LIMIT) \
+        if max_queue is None else _validate_integer("MAX_QUEUE", max_queue, 0, MAX_QUEUE_LIMIT)
     trust_request_id = (
         _bool_env("TRUST_REQUEST_ID_HEADER", False)
         if trust_request_id_header is None
@@ -534,8 +543,10 @@ def create_app(
         logger.warning("DEMO_MODE is enabled: serving the rule-based demo extractor, not the fine-tuned model")
 
     gen_lock = threading.Lock()   # one generation at a time: model is not thread-safe
+    queue_slots = threading.BoundedSemaphore(queue_cap + 1)   # one running + queue_cap waiting
     log_lock = threading.Lock()   # prevent interleaved JSONL writes under concurrency
     limiter = RateLimiter(limit)
+    failed_auth_limiter = RateLimiter(limit)   # separate, so bad keys never spend a valid client's budget
 
     def get_extractor(request_id: str):
         if state["extractor"] is None:
@@ -598,9 +609,9 @@ def create_app(
             if not x_api_key or not matched:
                 raise HTTPException(status_code=401, detail="invalid or missing API key")
 
-    def enforce_rate_limit(request: FastAPIRequest):
+    def enforce_rate_limit(request: FastAPIRequest, bucket: RateLimiter):
         client_ip = request.client.host if request.client else "unknown"
-        allowed, retry_after = limiter.allow(client_ip)
+        allowed, retry_after = bucket.allow(client_ip)
         if not allowed:
             raise HTTPException(
                 status_code=429,
@@ -644,20 +655,21 @@ def create_app(
             },
         )
 
+    # async: answered on the event loop, so they respond even when every worker thread is busy.
     @app.get("/health")
-    def health():
+    async def health():
         ex = state["extractor"]
         return {"status": "ok", "model": ex.name if ex else configured_model_dir or "not loaded"}
 
     @app.get("/ready")
-    def ready():
+    async def ready():
         ex = state["extractor"]
         if ex is not None:
             return {"status": "ready", "loaded": True}
         return JSONResponse(status_code=503, content={"status": "not_ready", "loaded": False})
 
     @app.get("/api/v1/schema")
-    def schema_info():
+    async def schema_info():
         ex = state["extractor"]
         return {
             "version": APP_VERSION,
@@ -668,6 +680,7 @@ def create_app(
             "max_input_chars": char_cap,
             "requests_per_minute": limit,
             "queue_timeout_seconds": queue_timeout,
+            "max_queue": queue_cap,
             "max_body_bytes": body_cap,
             "api_key_required": bool(configured_key),
             "model": ex.name if ex else None,
@@ -679,13 +692,29 @@ def create_app(
         x_api_key: str | None,
     ):
         req_id = request.state.request_id
-        # Rate limit before auth so failed key guesses are capped too.
-        enforce_rate_limit(request)
-        check_auth(x_api_key)
+        try:
+            check_auth(x_api_key)
+        except HTTPException:
+            enforce_rate_limit(request, failed_auth_limiter)   # 429 once the failure budget is spent
+            raise
+        enforce_rate_limit(request, limiter)
 
         if len(req.narrative) > char_cap:
             raise HTTPException(status_code=413, detail=f"narrative exceeds max length of {char_cap} chars")
 
+        if not queue_slots.acquire(blocking=False):
+            logger.warning("inference queue full request_id=%s max_queue=%s", req_id, queue_cap)
+            raise HTTPException(
+                status_code=503,
+                detail="service busy, try again shortly",
+                headers={"Retry-After": "1"},
+            )
+        try:
+            return run_inference(req, req_id)
+        finally:
+            queue_slots.release()
+
+    def run_inference(req: ExtractionRequest, req_id: str):
         t0 = time.monotonic()
         acquired = gen_lock.acquire(timeout=queue_timeout) if queue_timeout > 0 else gen_lock.acquire()
         if not acquired:
