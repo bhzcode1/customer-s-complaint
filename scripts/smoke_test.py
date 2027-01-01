@@ -54,7 +54,13 @@ class Smoke:
             with urllib.request.urlopen(req, timeout=30) as response:
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as exc:
-            return exc.code, dict(exc.headers), exc.read()
+            try:
+                body = exc.read()
+            except ConnectionError:
+                # After rejecting an oversized upload the server closes the connection, which Windows
+                # reports as a reset while the body is read. The status has already arrived.
+                body = b""
+            return exc.code, dict(exc.headers), body
 
     def get_header(self, headers: dict, name: str) -> str:
         for key, value in headers.items():

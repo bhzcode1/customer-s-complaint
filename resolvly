@@ -1,0 +1,51 @@
+#!/bin/sh
+# Resolvly launcher for macOS and Linux. Run: ./resolvly install
+set -eu
+cd "$(dirname "$0")"
+UV_VERSION=0.14.0
+
+find_uv() {
+  for candidate in "$(command -v uv 2>/dev/null || true)" "${XDG_BIN_HOME:-$HOME/.local/bin}/uv" "$HOME/.cargo/bin/uv"; do
+    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+      echo "$candidate"
+      return
+    fi
+  done
+}
+
+uv=$(find_uv)
+if [ -z "$uv" ]; then
+  answer=
+  for arg in "$@"; do
+    if [ "$arg" = "--yes" ]; then answer=y; fi
+  done
+  echo "Resolvly needs uv, a free tool that installs Python and its packages (https://docs.astral.sh/uv/)."
+  if [ -z "$answer" ]; then
+    printf 'Install uv %s for your user account now? [y/N] ' "$UV_VERSION"
+    read -r answer || answer=
+  fi
+  case "$answer" in
+    y | Y | yes | Yes | YES) ;;
+    *) echo "uv was not installed, so Resolvly cannot continue." >&2; exit 1 ;;
+  esac
+  script=$(mktemp)
+  trap 'rm -f "$script"' EXIT
+  url="https://astral.sh/uv/$UV_VERSION/install.sh"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$url" -o "$script"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO "$script" "$url"
+  else
+    echo "Error: install curl first, then run this again." >&2
+    exit 1
+  fi || { echo "Error: could not download uv. Check your internet connection and try again." >&2; exit 1; }
+  sh "$script"
+  rm -f "$script"
+  trap - EXIT
+  uv=$(find_uv)
+  [ -n "$uv" ] || { echo "Error: uv was installed but not found. Open a new terminal and try again." >&2; exit 1; }
+fi
+
+UV="$uv"
+export UV
+exec "$uv" run --quiet --no-project --python 3.11 python scripts/local_app.py "$@"

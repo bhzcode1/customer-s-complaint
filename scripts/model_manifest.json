@@ -1,0 +1,43 @@
+{
+  "repo": "bhzcode1/resolvly",
+  "release": "model-v1",
+  "directory": "resolvly-complaint-0.5b",
+  "dtype": "bf16",
+  "files": [
+    {
+      "path": "config.json",
+      "size": 1284,
+      "sha256": "167b3eba113a3e856521c8a403ba89c7287165381d0e29abb949ac7b0f3ede2b"
+    },
+    {
+      "path": "tokenizer.json",
+      "size": 11421892,
+      "sha256": "3fd169731d2cbde95e10bf356d66d5997fd885dd8dbb6fb4684da3f23b2585d8"
+    },
+    {
+      "path": "tokenizer_config.json",
+      "size": 693,
+      "sha256": "2e3bd3cb5055f7a903a54e7062b2fd14d21b70f4174c3ffcd9fc81ec50a25631"
+    },
+    {
+      "path": "chat_template.jinja",
+      "size": 2507,
+      "sha256": "cd8e9439f0570856fd70470bf8889ebd8b5d1107207f67a5efb46e342330527f"
+    },
+    {
+      "path": "generation_config.json",
+      "size": 242,
+      "sha256": "25e4ad44b46845d5281e3adcc48fe857b61c9aa3efb9f3b3c38aa44c846ce2bc"
+    },
+    {
+      "path": "LICENSE",
+      "size": 11344,
+      "sha256": "c156170b718ec29139d3653d40ed1986fd92fb7e0959b5c71f3c48f62e6636f4"
+    },
+    {
+      "path": "model.safetensors",
+      "size": 988097824,
+      "sha256": "5c3b5735842df011a9fbb4674f9ed6410c94a7b614ab2720e115d2097dd0412e"
+    }
+  ]
+}

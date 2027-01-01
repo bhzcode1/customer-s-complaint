@@ -3,6 +3,7 @@ name = "complaint-extraction"
 version = "0.1.0"
 description = "Extract structured facts from consumer complaint text with a small fine-tuned LLM"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
     "datasketch>=2.0.0",
@@ -13,6 +14,11 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+]
+# Keyword-rule demo mode of the local installer: the web service without PyTorch.
+demo = [
+    "fastapi>=0.165.0",
+    "uvicorn>=0.54.0",
 ]
 ml = [
     "accelerate>=1.16.0",
