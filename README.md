@@ -1,4 +1,4 @@
-# Complaint Extraction API
+# Resolvly: Complaint Extraction API
 
 Turn free-text US consumer financial complaints into six validated JSON fields, using a small fine-tuned LLM served behind a hardened FastAPI service.
 
