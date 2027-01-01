@@ -33,5 +33,6 @@ if not exist "%UV_EXE%" (
 
 :run
 rem One line on purpose: `update` may replace this file while it is running.
+rem Explicit codes: a bare `exit /b` reports success to `cmd /c` even after a failure.
 set "UV=%UV_EXE%"
-"%UV_EXE%" run --quiet --no-project --python 3.11 python scripts\local_app.py %* & exit /b
+"%UV_EXE%" run --quiet --no-project --python 3.11 python scripts\local_app.py %* && exit /b 0 || exit /b 1
