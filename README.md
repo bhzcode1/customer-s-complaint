@@ -2,7 +2,7 @@
 
 Turn free-text US consumer financial complaints into six validated JSON fields, using a small fine-tuned LLM served behind a hardened FastAPI service.
 
-[![CI](https://github.com/bhzcode1/customer-s-complaint/actions/workflows/ci.yml/badge.svg)](https://github.com/bhzcode1/customer-s-complaint/actions/workflows/ci.yml)
+[![CI](https://github.com/bhzcode1/resolvly/actions/workflows/ci.yml/badge.svg)](https://github.com/bhzcode1/resolvly/actions/workflows/ci.yml)
 
 ```json
 {
